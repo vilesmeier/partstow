@@ -1,0 +1,50 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: partstow
+      POSTGRES_USER: partstow
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - partstow-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U partstow -d partstow"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  partstow:
+    build: .
+    image: partstow:0.1.0-dev
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      PARTSTOW_DATABASE_URL: postgresql+psycopg://partstow:${POSTGRES_PASSWORD}@db:5432/partstow
+      PARTSTOW_DATA_DIR: /data
+      PARTSTOW_FRONTEND_DIST: /app/frontend/dist
+      PARTSTOW_SECRET_KEY: ${PARTSTOW_SECRET_KEY:?set PARTSTOW_SECRET_KEY in .env}
+    volumes:
+      - partstow-data:/data
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8080:8080"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/v1/health/ready', timeout=3)",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+volumes:
+  partstow-postgres:
+  partstow-data:

@@ -1,0 +1,62 @@
+"""Aggregate model imports used by Alembic and services."""
+
+from app.modules.attachment.models import Attachment, PartAttachment
+from app.modules.audit.models import AuditLog
+from app.modules.auth.models import (
+    OidcState,
+    Role,
+    User,
+    UserIdentity,
+    UserSession,
+    user_roles,
+)
+from app.modules.category.models import (
+    Category,
+    ParameterDefinition,
+    ParameterValue,
+)
+from app.modules.import_export.models import ImportJob
+from app.modules.inventory.models import (
+    Location,
+    StockItem,
+    StockLot,
+    StockMovement,
+)
+from app.modules.material.models import (
+    Manufacturer,
+    Part,
+    Supplier,
+    SupplierPart,
+    Tag,
+    part_tags,
+)
+from app.modules.system.models import AppSetting, CodeSequence, IdempotencyKey
+
+__all__ = [
+    "AppSetting",
+    "Attachment",
+    "AuditLog",
+    "Category",
+    "CodeSequence",
+    "ImportJob",
+    "IdempotencyKey",
+    "Location",
+    "Manufacturer",
+    "OidcState",
+    "ParameterDefinition",
+    "ParameterValue",
+    "Part",
+    "PartAttachment",
+    "Role",
+    "StockItem",
+    "StockLot",
+    "StockMovement",
+    "Supplier",
+    "SupplierPart",
+    "Tag",
+    "User",
+    "UserIdentity",
+    "UserSession",
+    "part_tags",
+    "user_roles",
+]

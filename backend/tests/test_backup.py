@@ -1,0 +1,159 @@
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from uuid import uuid4
+
+import psycopg
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import func, select
+
+from app.core.config import Settings
+from app.core.db import Database
+from app.core.errors import ConflictError
+from app.models import Attachment, Part, StockItem
+from app.modules.system.backup import BackupService
+
+
+def seed_backup_source(auth_client: TestClient) -> dict:
+    category = auth_client.post("/api/v1/categories", json={"code": "BAK", "name": "Backup"})
+    assert category.status_code == 201, category.text
+    part = auth_client.post(
+        "/api/v1/parts",
+        json={
+            "internal_code": "BAK-1",
+            "name": "Backup Part",
+            "category_id": category.json()["id"],
+            "base_unit": "pcs",
+            "quantity_scale": 0,
+        },
+    )
+    assert part.status_code == 201, part.text
+    location = auth_client.post(
+        "/api/v1/locations", json={"code": "BAK-LOC", "name": "Backup Location"}
+    )
+    assert location.status_code == 201, location.text
+    receive = auth_client.post(
+        "/api/v1/inventory/receive",
+        json={
+            "part_id": part.json()["id"],
+            "location_id": location.json()["id"],
+            "lot_code": "BAK-LOT",
+            "quantity": "7",
+        },
+    )
+    assert receive.status_code == 200, receive.text
+    upload = auth_client.post(
+        f"/api/v1/parts/{part.json()['id']}/attachments",
+        data={"title": "Backup file"},
+        files={"file": ("backup.txt", b"backup-content", "text/plain")},
+    )
+    assert upload.status_code == 201, upload.text
+    return {
+        "part_id": part.json()["id"],
+        "attachment_id": upload.json()["id"],
+    }
+
+
+def test_sqlite_backup_and_restore_roundtrip(auth_client: TestClient, db: Database, tmp_path: Path):
+    if db.dialect_name != "sqlite":
+        pytest.skip("SQLite backup test runs in the --db=sqlite matrix")
+    ids = seed_backup_source(auth_client)
+    source_settings = db.settings
+    archive = tmp_path / "partstow-backup.tar.gz"
+    created = BackupService(source_settings, db).create(archive)
+    assert created == archive
+    assert archive.stat().st_size > 0
+
+    target_data = tmp_path / "target-data"
+    target_database = tmp_path / "target.db"
+    target_settings = Settings(
+        _env_file=None,
+        **{
+            **source_settings.model_dump(),
+            "data_dir": target_data,
+            "database_url": f"sqlite:///{target_database}",
+        },
+    )
+    target_db = Database(target_settings)
+    summary = BackupService(target_settings, target_db).restore(archive)
+    assert summary["database_type"] == "sqlite"
+    assert summary["attachments"] == 1
+    again = BackupService(target_settings, target_db)
+    with pytest.raises(ConflictError):
+        again.restore(archive)
+    assert again.restore(archive, force=True)["attachments"] == 1
+    restored_db = Database(target_settings)
+    try:
+        with restored_db.session() as session:
+            assert session.scalar(select(func.count()).select_from(Part)) == 1
+            item = session.scalar(select(StockItem))
+            assert item is not None and item.quantity == 7
+            attachment = session.get(Attachment, ids["attachment_id"])
+            assert attachment is not None and attachment.kind == "file"
+            assert attachment.storage_key is not None
+            stored = (
+                target_data / "attachments" / attachment.storage_key[:2] / attachment.storage_key
+            )
+            assert stored.read_bytes() == b"backup-content"
+    finally:
+        restored_db.dispose()
+
+
+def test_postgresql_backup_and_restore_roundtrip(
+    auth_client: TestClient,
+    db: Database,
+    postgres_uri: str | None,
+    tmp_path: Path,
+    monkeypatch,
+):
+    if db.dialect_name != "postgresql":
+        pytest.skip("PostgreSQL backup test runs in the --db=postgres matrix")
+    assert postgres_uri is not None
+    import pgserver
+
+    pg_bin = Path(pgserver.__file__).parent / "pginstall" / "bin"
+    monkeypatch.setenv("PATH", f"{pg_bin}{os.pathsep}{os.environ.get('PATH', '')}")
+    seed_backup_source(auth_client)
+    archive = tmp_path / "partstow-backup-pg.tar.gz"
+    BackupService(db.settings, db).create(archive)
+    assert archive.stat().st_size > 0
+
+    target_name = "partstow_restore_" + uuid4().hex[:12]
+    with psycopg.connect(postgres_uri, autocommit=True) as admin:
+        admin.execute(f'CREATE DATABASE "{target_name}"')
+    target_uri = postgres_uri.replace("/postgres?", f"/{target_name}?")
+    try:
+        target_settings = Settings(
+            _env_file=None,
+            **{
+                **db.settings.model_dump(),
+                "data_dir": tmp_path / "pg-target-data",
+                "database_url": target_uri,
+            },
+        )
+        target_db = Database(target_settings)
+        summary = BackupService(target_settings, target_db).restore(archive)
+        assert summary["database_type"] == "postgresql"
+        assert summary["attachments"] == 1
+        restored_db = Database(target_settings)
+        try:
+            with restored_db.session() as session:
+                assert session.scalar(select(func.count()).select_from(Part)) == 1
+                item = session.scalar(select(StockItem))
+                assert item is not None and item.quantity == 7
+                assert session.scalar(select(func.count()).select_from(Attachment)) == 1
+        finally:
+            restored_db.dispose()
+    finally:
+        with psycopg.connect(postgres_uri, autocommit=True) as admin:
+            admin.execute(
+                """
+                SELECT pg_terminate_backend(pid)
+                FROM pg_stat_activity
+                WHERE datname = %s AND pid <> pg_backend_pid()
+                """,
+                (target_name,),
+            )
+            admin.execute(f'DROP DATABASE IF EXISTS "{target_name}"')

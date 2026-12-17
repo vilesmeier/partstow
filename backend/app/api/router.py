@@ -1,0 +1,80 @@
+from __future__ import annotations
+
+from fastapi import APIRouter
+
+from app.modules.attachment.router import (
+    download_router as attachment_download_router,
+)
+from app.modules.attachment.router import (
+    read_router as attachment_read_router,
+)
+from app.modules.attachment.router import (
+    write_router as attachment_write_router,
+)
+from app.modules.auth.router import (
+    protected_router as auth_protected_router,
+)
+from app.modules.auth.router import (
+    public_router as auth_public_router,
+)
+from app.modules.category.router import (
+    read_router as category_read_router,
+)
+from app.modules.category.router import (
+    write_router as category_write_router,
+)
+from app.modules.import_export.router import (
+    router as import_export_router,
+)
+from app.modules.inventory.router import (
+    inventory_write,
+    location_write,
+    lot_write,
+)
+from app.modules.inventory.router import (
+    read_router as inventory_read_router,
+)
+from app.modules.material.router import (
+    manufacturer_read,
+    manufacturer_write,
+    part_read,
+    part_write,
+    supplier_read,
+    supplier_write,
+    tag_read,
+)
+from app.modules.report.router import router as report_router
+from app.modules.system.router import (
+    admin_router as system_admin_router,
+)
+from app.modules.system.router import (
+    public_router as system_public_router,
+)
+
+api_router = APIRouter(prefix="/api/v1")
+
+for router in (
+    system_public_router,
+    auth_public_router,
+    auth_protected_router,
+    system_admin_router,
+    category_read_router,
+    category_write_router,
+    part_read,
+    part_write,
+    tag_read,
+    manufacturer_read,
+    manufacturer_write,
+    supplier_read,
+    supplier_write,
+    inventory_read_router,
+    location_write,
+    lot_write,
+    inventory_write,
+    attachment_read_router,
+    attachment_write_router,
+    attachment_download_router,
+    import_export_router,
+    report_router,
+):
+    api_router.include_router(router)

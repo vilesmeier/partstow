@@ -1,0 +1,60 @@
+[build-system]
+requires = ["setuptools>=75", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "partstow"
+version = "0.1.0.dev0"
+description = "Lightweight self-hosted electronics parts, inventory, and BOM manager"
+requires-python = ">=3.12,<3.14"
+dependencies = [
+    "alembic==1.20.1",
+    "argon2-cffi==25.1.0",
+    "fastapi==0.168.2",
+    "httpx==0.29.0",
+    "openpyxl==3.1.5",
+    "psycopg[binary]==3.3.10",
+    "pydantic==2.14.4",
+    "pydantic-settings==2.16.4",
+    "PyJWT[crypto]==2.15.1",
+    "python-multipart==0.0.36",
+    "SQLAlchemy==2.1.10",
+    "tzdata==2026.6",
+    "uvicorn[standard]==0.58.0",
+]
+
+[project.optional-dependencies]
+test = [
+    "pgserver==0.1.4",
+    "pytest==9.2.0",
+    "pytest-cov==7.1.0",
+]
+dev = [
+    "ruff==0.17.8",
+]
+docs = [
+    "mkdocs-material==9.8.3",
+]
+
+[project.scripts]
+partstow = "app.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["app*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+filterwarnings = [
+    "ignore::DeprecationWarning:pgserver.*",
+]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+extend-exclude = ["migrations/versions"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+ignore = ["UP037", "UP046", "UP047", "B008"]
