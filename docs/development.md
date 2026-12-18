@@ -190,6 +190,8 @@ docker build -t partstow:0.2.0-dev .
 
 测试 CI 中不包含真实 IdP、生产数据库或密钥；发布 workflow 使用仓库 Secrets（如 `MIRROR_TOKEN`）和平台自动令牌，不在仓库中保存真实凭据。正式发布、tag 与镜像推送仍需维护者批准并完成发布门禁。
 
+`.github/workflows/` 中的 job 均以 `github.server_url == 'https://github.com'` 为条件，只在 GitHub 上执行；即使 Gitea Actions 扫描该目录，这些 job 也会跳过。Gitea 侧的测试由 `.gitea/workflows/ci.yml` 执行，镜像同步由 `.gitea/workflows/mirror_push.yml` 执行。
+
 ### GitHub 镜像、GHCR 与 GitHub Pages 发布
 
 仓库另有三个发布型 workflow；它们都带有服务器地址判断，不会在错误平台执行：

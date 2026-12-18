@@ -1,5 +1,6 @@
 name: CI
 
+# 本工作流仅在 github.com 上执行；若 Gitea Actions 扫描到此目录，所有 job 会跳过。
 on:
   push:
     branches: [main]
@@ -7,6 +8,7 @@ on:
 
 jobs:
   backend:
+    if: ${{ github.server_url == 'https://github.com' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -31,6 +33,7 @@ jobs:
           mkdocs build --strict -d /tmp/partstow-docs
 
   frontend:
+    if: ${{ github.server_url == 'https://github.com' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -47,6 +50,7 @@ jobs:
         run: npm test --prefix frontend
 
   docker:
+    if: ${{ github.server_url == 'https://github.com' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -54,6 +58,7 @@ jobs:
         run: docker build -t partstow:ci .
 
   e2e:
+    if: ${{ github.server_url == 'https://github.com' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
