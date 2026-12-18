@@ -2,7 +2,7 @@
 
 日期：2026-12-18　基线：tag `v1.0.0`（commit `cf10baf`）　开发树版本：`1.1.0`
 
-状态：**开发树实现与本地验证完成，已按用户授权提交并推送；未创建 tag 或正式发布。** 需求见 [PartStow-v1.1.0-Requirements.md](PartStow-v1.1.0-Requirements.md)，实现状态见 [implementation-status-v1.1.0.md](implementation-status-v1.1.0.md)。
+状态：**开发树实现与本地验证完成，已按用户授权提交；推送待完成；未创建 tag 或正式发布。** 需求见 [PartStow-v1.1.0-Requirements.md](PartStow-v1.1.0-Requirements.md)，实现状态见 [implementation-status-v1.1.0.md](implementation-status-v1.1.0.md)。
 
 ## 1. 功能验收矩阵
 
@@ -100,4 +100,4 @@
 
 ## 6. 结论
 
-v1.1.0 开发树的代码、数据库迁移、前端、API、双库自动化测试、官方 MCP Python SDK 客户端真实 HTTP 集成和主要文档已实现。由于真实 AI Provider、真实 DigiKey、Docker、真实 Authelia/目标商业 MCP 客户端、独立安全审计和新页面完整 E2E/360px 验证尚未完成，本报告**不将 v1.1.0 标记为正式发布验收通过**；提交/推送已按授权完成；上述未验证项必须在目标环境补验并记录后，再另行决定 tag、镜像与 Release 发布。
+v1.1.0 开发树的代码、数据库迁移、前端、API、双库自动化测试、官方 MCP Python SDK 客户端真实 HTTP 集成和主要文档已实现。由于真实 AI Provider、真实 DigiKey、Docker、真实 Authelia/目标商业 MCP 客户端、独立安全审计和新页面完整 E2E/360px 验证尚未完成，本报告**不将 v1.1.0 标记为正式发布验收通过**；已按授权完成提交；推送待主机密钥验证；上述未验证项必须在目标环境补验并记录后，再另行决定 tag、镜像与 Release 发布。

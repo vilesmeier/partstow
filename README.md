@@ -6,7 +6,7 @@ A lightweight, self-hosted parts inventory, BOM, and procurement management syst
 
 PartStow 是面向电子硬件研发、电力电子、嵌入式系统及小型科研团队的轻量级、自托管物料管理系统。目标是把技术参数、物料库存、项目 BOM、缺料分析、采购和收货入库联系起来，而不引入完整 ERP 的复杂性。
 
-> **当前状态：V1.1.0 Intelligence & Connectivity 开发树已实现（版本号 1.1.0，基于 tag `v1.0.0`）；已按用户授权提交并推送；未创建 tag，Docker 镜像/Release 未发布。** 在 v1.0.0 基础上新增可选 AI 智能建档与 Datasheet 候选审核、自然语言受控查询、确定性器件比较、只读 MCP Server（官方 Python SDK、Streamable HTTP）和事务型 Webhook。真实 AI Provider 凭据未提供，AI 仅完成适配器/契约测试；真实 DigiKey 凭据、Docker 构建/容器、真实 Authelia 与目标 MCP 客户端兼容性、镜像扫描和安全审计仍未在目标环境验证。范围、验收和已知问题以 [V1.1.0 需求](docs/PartStow-v1.1.0-Requirements.md)、[V1.1.0 实现状态](docs/implementation-status-v1.1.0.md)、[V1.1.0 验收报告](docs/acceptance-v1.1.0.md) 与 [V1.1.0 发布说明](RELEASE_NOTES_v1.1.0.md) 为准；历史 v1.0.0 记录见 [V1.0.0 验收报告](docs/acceptance-v1.0.0.md)。
+> **当前状态：V1.1.0 Intelligence & Connectivity 开发树已实现（版本号 1.1.0，基于 tag `v1.0.0`）；已按用户授权提交；推送待完成；未创建 tag，Docker 镜像/Release 未发布。** 在 v1.0.0 基础上新增可选 AI 智能建档与 Datasheet 候选审核、自然语言受控查询、确定性器件比较、只读 MCP Server（官方 Python SDK、Streamable HTTP）和事务型 Webhook。真实 AI Provider 凭据未提供，AI 仅完成适配器/契约测试；真实 DigiKey 凭据、Docker 构建/容器、真实 Authelia 与目标 MCP 客户端兼容性、镜像扫描和安全审计仍未在目标环境验证。范围、验收和已知问题以 [V1.1.0 需求](docs/PartStow-v1.1.0-Requirements.md)、[V1.1.0 实现状态](docs/implementation-status-v1.1.0.md)、[V1.1.0 验收报告](docs/acceptance-v1.1.0.md) 与 [V1.1.0 发布说明](RELEASE_NOTES_v1.1.0.md) 为准；历史 v1.0.0 记录见 [V1.0.0 验收报告](docs/acceptance-v1.0.0.md)。
 
 ## V1.1.0 新增能力
 
