@@ -6,9 +6,9 @@
 
 （1.0.0 变更见下方；已按维护者授权提交、推送并创建 v1.0.0 tag；未发布 Docker 镜像或 Release 产物。）
 
-## [1.1.0] - 2026-12-18（已提交并推送；未打 tag/未发布）
+## [1.1.0] - 2026-12-18（已创建并推送 tag `v1.1.0`；未发布镜像/Release）
 
-> 本次完成 v1.1.0 实现与验证，并已按用户授权提交、推送；**未创建 tag，未发布 Docker 镜像/Release**。真实 AI Provider 凭据、Docker 实机、真实 Authelia/目标 MCP 客户端兼容性、独立安全审计仍待外部条件。证据见 [V1.1.0 实现状态](docs/implementation-status-v1.1.0.md) 与 [V1.1.0 验收报告](docs/acceptance-v1.1.0.md)。
+> 本次完成 v1.1.0 实现与验证，并已按用户授权提交、推送并创建/推送 tag `v1.1.0`；**未发布 Docker 镜像/Release**。真实 AI Provider 凭据、Docker 实机、真实 Authelia/目标 MCP 客户端兼容性、独立安全审计仍待外部条件。证据见 [V1.1.0 实现状态](docs/implementation-status-v1.1.0.md) 与 [V1.1.0 验收报告](docs/acceptance-v1.1.0.md)。
 
 ### Added
 

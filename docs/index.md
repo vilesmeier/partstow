@@ -1,6 +1,6 @@
 # PartStow Documentation
 
-> 当前文档描述 V1.1.0 Intelligence & Connectivity 开发树状态（基于 tag `v1.0.0`、版本号 1.1.0）：**已按用户授权提交并推送；未打 tag，Docker 镜像或 Release 产物未发布**；Docker 镜像构建/容器启动、真实供应商/AI Provider 凭据联网验收、真实 Authelia 与目标 MCP 客户端兼容性、镜像扫描和独立安全审计仍待目标环境/维护者确认。以 [V1.1.0 实现状态](implementation-status-v1.1.0.md) 和 [V1.1.0 验收报告](acceptance-v1.1.0.md) 为准区分已完成、部分完成与未验证事项；V1.0.0/V0.2.0/V0.1.0 记录保留为历史基线。
+> 当前文档描述 V1.1.0 Intelligence & Connectivity 开发树状态（基于 tag `v1.0.0`、版本号 1.1.0）：**已按用户授权提交、推送并创建/推送 tag `v1.1.0`；Docker 镜像或 Release 产物未发布**；Docker 镜像构建/容器启动、真实供应商/AI Provider 凭据联网验收、真实 Authelia 与目标 MCP 客户端兼容性、镜像扫描和独立安全审计仍待目标环境/维护者确认。以 [V1.1.0 实现状态](implementation-status-v1.1.0.md) 和 [V1.1.0 验收报告](acceptance-v1.1.0.md) 为准区分已完成、部分完成与未验证事项；V1.0.0/V0.2.0/V0.1.0 记录保留为历史基线。
 
 ## 产品与计划
 

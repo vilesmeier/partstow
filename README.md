@@ -6,7 +6,7 @@ A lightweight, self-hosted parts inventory, BOM, and procurement management syst
 
 PartStow 是面向电子硬件研发、电力电子、嵌入式系统及小型科研团队的轻量级、自托管物料管理系统。目标是把技术参数、物料库存、项目 BOM、缺料分析、采购和收货入库联系起来，而不引入完整 ERP 的复杂性。
 
-> **当前状态：V1.1.0 Intelligence & Connectivity 开发树已实现（版本号 1.1.0，基于 tag `v1.0.0`）；已按用户授权提交并推送；未创建 tag，Docker 镜像/Release 未发布。** 在 v1.0.0 基础上新增可选 AI 智能建档与 Datasheet 候选审核、自然语言受控查询、确定性器件比较、只读 MCP Server（官方 Python SDK、Streamable HTTP）和事务型 Webhook。真实 AI Provider 凭据未提供，AI 仅完成适配器/契约测试；真实 DigiKey 凭据、Docker 构建/容器、真实 Authelia 与目标 MCP 客户端兼容性、镜像扫描和安全审计仍未在目标环境验证。范围、验收和已知问题以 [V1.1.0 需求](docs/PartStow-v1.1.0-Requirements.md)、[V1.1.0 实现状态](docs/implementation-status-v1.1.0.md)、[V1.1.0 验收报告](docs/acceptance-v1.1.0.md) 与 [V1.1.0 发布说明](RELEASE_NOTES_v1.1.0.md) 为准；历史 v1.0.0 记录见 [V1.0.0 验收报告](docs/acceptance-v1.0.0.md)。
+> **当前状态：V1.1.0 Intelligence & Connectivity 开发树已实现（版本号 1.1.0，基于 tag `v1.0.0`）；已按用户授权提交、推送并创建/推送 tag `v1.1.0`；Docker 镜像/Release 未发布。** 在 v1.0.0 基础上新增可选 AI 智能建档与 Datasheet 候选审核、自然语言受控查询、确定性器件比较、只读 MCP Server（官方 Python SDK、Streamable HTTP）和事务型 Webhook。真实 AI Provider 凭据未提供，AI 仅完成适配器/契约测试；真实 DigiKey 凭据、Docker 构建/容器、真实 Authelia 与目标 MCP 客户端兼容性、镜像扫描和安全审计仍未在目标环境验证。范围、验收和已知问题以 [V1.1.0 需求](docs/PartStow-v1.1.0-Requirements.md)、[V1.1.0 实现状态](docs/implementation-status-v1.1.0.md)、[V1.1.0 验收报告](docs/acceptance-v1.1.0.md) 与 [V1.1.0 发布说明](RELEASE_NOTES_v1.1.0.md) 为准；历史 v1.0.0 记录见 [V1.0.0 验收报告](docs/acceptance-v1.0.0.md)。
 
 ## V1.1.0 新增能力
 
@@ -152,19 +152,22 @@ docker compose -f compose.postgres.yaml build
 docker compose -f compose.postgres.yaml up -d
 ```
 
-当前没有已发布镜像；`compose.yaml` 中的 `image` 是本地 1.0.0 标签。仓库已配置 GitHub Release→GHCR 发布 workflow（需先在 GitHub Release 页面创建 `v*` Release），以及 Gitea→GitHub 镜像和 GitHub Pages 文档 workflow；设置方法与尚未执行的验证项见 [开发指南](docs/development.md) 和 [部署方案](docs/deployment.md)。完整配置、反代、升级、备份恢复与未验证项见 [部署方案](docs/deployment.md)、[配置参考](docs/configuration.md) 和 [备份恢复](docs/backup.md)。
+当前没有已发布镜像；`compose.yaml` 中的 `image` 是本地 1.1.0 标签；tag `v1.1.0` 已创建并推送，但镜像/Release 未发布。仓库已配置 GitHub Release→GHCR 发布 workflow（需先在 GitHub Release 页面创建 `v*` Release），以及 Gitea→GitHub 镜像和 GitHub Pages 文档 workflow；设置方法与尚未执行的验证项见 [开发指南](docs/development.md) 和 [部署方案](docs/deployment.md)。完整配置、反代、升级、备份恢复与未验证项见 [部署方案](docs/deployment.md)、[配置参考](docs/configuration.md) 和 [备份恢复](docs/backup.md)。
 
 ## 文档索引
 
 - [文档总览](docs/index.md)
-- [V1.0.0 实现状态与验证记录](docs/implementation-status.md)（当前开发树）
-- [V1.0.0 验收报告](docs/acceptance-v1.0.0.md)
+- [V1.1.0 实现状态](docs/implementation-status-v1.1.0.md)（当前版本）
+- [V1.1.0 验收报告](docs/acceptance-v1.1.0.md)
+- [V1.1.0 Release Notes](RELEASE_NOTES_v1.1.0.md)
+- [V1.0.0 实现状态与验证记录（历史）](docs/implementation-status.md)
+- [V1.0.0 验收报告（历史）](docs/acceptance-v1.0.0.md)
 - [V0.2.0 实现状态（历史归档）](docs/implementation-status-v0.2.0.md)
 - [V0.1.0 实现状态（历史归档）](docs/implementation-status-v0.1.0.md)
 - [产品需求（PRD）](docs/PRD.md)
 - [功能清单](docs/FEATURES.md)
 - [版本路线图](docs/ROADMAP.md)
-- [系统架构](docs/ARCHITECTURE.md) 与 [ADR-0001](docs/decisions/ADR-0001.md)、[ADR-0002](docs/decisions/ADR-0002-v0.1.0-implementation.md)、[ADR-0003](docs/decisions/ADR-0003-v0.2.0-workflow.md)、[ADR-0004](docs/decisions/ADR-0004-external-material-providers.md)、[ADR-0005](docs/decisions/ADR-0005-api-tokens-and-scopes.md)
+- [系统架构](docs/ARCHITECTURE.md) 与 [ADR-0001](docs/decisions/ADR-0001.md)、[ADR-0002](docs/decisions/ADR-0002-v0.1.0-implementation.md)、[ADR-0003](docs/decisions/ADR-0003-v0.2.0-workflow.md)、[ADR-0004](docs/decisions/ADR-0004-external-material-providers.md)、[ADR-0005](docs/decisions/ADR-0005-api-tokens-and-scopes.md)、[ADR-0006](docs/decisions/ADR-0006-ai-intelligence.md)、[ADR-0007](docs/decisions/ADR-0007-mcp-and-webhooks.md)
 - [外部物料 API 配置](docs/configuration.md) 与 [API Token 与 Scope](docs/api.md)
 - [REST API](docs/api.md)
 - [认证与安全](docs/security.md)

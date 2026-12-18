@@ -34,7 +34,7 @@ PartStow 是独立开发的轻量级自托管硬件物料、库存、BOM 和采�
 6. 更新相关文档、功能状态和 CHANGELOG；不要提前宣告已发布。
 7. 总结改动、验证结果、风险及剩余事项。
 
-当前阶段是 V1.1.0 Intelligence & Connectivity（基于已推送的 tag `v1.0.0`，版本号 1.1.0）：维护者已明确要求实现 v1.1.0 范围，并已授权提交并推送；**未授权创建 tag 或正式发布**，未发布 Docker 镜像或 Release 产物。P3 范围之外的扩展仍须单独确认。真实供应商/AI Provider 凭据、Docker 实机验证、真实 Authelia 与目标 MCP 客户端兼容性、镜像扫描和安全审计未完成前不得把对应功能标记为验收通过，也不得宣称正式发布镜像或 Release；功能状态以 [docs/FEATURES.md](docs/FEATURES.md)、[docs/implementation-status-v1.1.0.md](docs/implementation-status-v1.1.0.md)、[docs/acceptance-v1.1.0.md](docs/acceptance-v1.1.0.md) 与 [docs/PartStow-v1.1.0-Requirements.md](docs/PartStow-v1.1.0-Requirements.md) 为准，v1.0.0 历史记录保留。
+当前阶段是 V1.1.0 Intelligence & Connectivity（基于已推送的 tag `v1.0.0`，版本号 1.1.0）：维护者已明确要求实现 v1.1.0 范围，并已授权提交、推送并创建/推送 tag `v1.1.0`；**未授权正式发布**，未发布 Docker 镜像或 Release 产物。P3 范围之外的扩展仍须单独确认。真实供应商/AI Provider 凭据、Docker 实机验证、真实 Authelia 与目标 MCP 客户端兼容性、镜像扫描和安全审计未完成前不得把对应功能标记为验收通过，也不得宣称正式发布镜像或 Release；功能状态以 [docs/FEATURES.md](docs/FEATURES.md)、[docs/implementation-status-v1.1.0.md](docs/implementation-status-v1.1.0.md)、[docs/acceptance-v1.1.0.md](docs/acceptance-v1.1.0.md) 与 [docs/PartStow-v1.1.0-Requirements.md](docs/PartStow-v1.1.0-Requirements.md) 为准，v1.0.0 历史记录保留。
 
 ## 代码和数据规则
 
@@ -53,7 +53,7 @@ PartStow 是独立开发的轻量级自托管硬件物料、库存、BOM 和采�
 - 新依赖应说明用途、安全、维护状态和锁定版本；所有新增配置项同步更新配置文档。
 - AI/MCP/Webhook 为可选模块：AI 默认关闭且凭据只在服务端配置；MCP 默认关闭且只读；外部故障不得阻断本地核心业务。AI 输出必须经 Schema 校验并保留来源/证据，所有正式写入必须人工确认；AI/MCP 不直接执行 SQL、文件或任意业务写入。
 - MCP 复用现有用户/RBAC/API Token/Scope/审计，但不能宣称为完整标准 OAuth；每次工具/资源调用重新校验 Token 与权限；Webhook 签名密钥加密存储、只在创建/轮换响应显示一次，不得进入日志/普通查询；投递使用事务型 Outbox 且不得放在库存/收货事务中。
-- 数据库变更（v1.1.0 head `d5f8a2c9e1b7`）必须附带 SQLite/PostgreSQL 升级测试；不得破坏 v1.0.0 数据和附件/权限。当前 v1.1.0 已按用户授权提交并推送；未创建 tag 或发布。
+- 数据库变更（v1.1.0 head `d5f8a2c9e1b7`）必须附带 SQLite/PostgreSQL 升级测试；不得破坏 v1.0.0 数据和附件/权限。当前 v1.1.0 已按用户授权提交、推送并创建/推送 tag `v1.1.0`；未发布镜像/Release。
 
 ## 验证与文档
 

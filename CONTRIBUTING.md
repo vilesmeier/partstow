@@ -1,6 +1,6 @@
 # Contributing to PartStow
 
-感谢参与 PartStow 的开发。当前开发树处于 V1.1.0 Intelligence & Connectivity 开发验收阶段（基于 tag `v1.0.0`），已按用户授权提交并推送，未打 tag/正式发布；真实供应商/AI Provider 凭据、Docker 实机、目标 MCP 客户端/Authelia 兼容性、镜像扫描与安全审计等门禁见 [V1.1.0 验收报告](docs/acceptance-v1.1.0.md)。许可证确定前，请勿将未授权代码作为可公开再分发的组件。
+感谢参与 PartStow 的开发。当前开发树处于 V1.1.0 Intelligence & Connectivity 开发验收阶段（基于 tag `v1.0.0`），已按用户授权提交、推送并创建/推送 tag `v1.1.0`，未发布镜像/Release；真实供应商/AI Provider 凭据、Docker 实机、目标 MCP 客户端/Authelia 兼容性、镜像扫描与安全审计等门禁见 [V1.1.0 验收报告](docs/acceptance-v1.1.0.md)。许可证确定前，请勿将未授权代码作为可公开再分发的组件。
 
 ## 开始之前
 
