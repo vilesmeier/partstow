@@ -43,6 +43,21 @@ from app.modules.material.router import (
     supplier_write,
     tag_read,
 )
+from app.modules.project.router import (
+    bom_read,
+    bom_version_purchase_write,
+    bom_version_read,
+    bom_version_write,
+    bom_write,
+    project_read,
+    project_write,
+)
+from app.modules.purchase.router import (
+    purchase_order_read,
+    purchase_order_write,
+    purchase_request_read,
+    purchase_request_write,
+)
 from app.modules.report.router import router as report_router
 from app.modules.system.router import (
     admin_router as system_admin_router,
@@ -75,6 +90,17 @@ for router in (
     attachment_write_router,
     attachment_download_router,
     import_export_router,
+    project_read,
+    project_write,
+    bom_read,
+    bom_write,
+    bom_version_read,
+    bom_version_purchase_write,
+    bom_version_write,
+    purchase_request_read,
+    purchase_request_write,
+    purchase_order_read,
+    purchase_order_write,
     report_router,
 ):
     api_router.include_router(router)

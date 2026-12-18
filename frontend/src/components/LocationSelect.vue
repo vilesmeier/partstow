@@ -13,6 +13,8 @@ const props = withDefaults(
     disabled?: boolean
     includeDisabled?: boolean
     excludeId?: string
+    /** Restrict options to locations with this availability (e.g. receipt disposition). */
+    availability?: 'normal' | 'quarantine'
   }>(),
   {
     modelValue: null,
@@ -21,6 +23,7 @@ const props = withDefaults(
     disabled: false,
     includeDisabled: false,
     excludeId: undefined,
+    availability: undefined,
   },
 )
 
@@ -33,6 +36,7 @@ const loadError = ref(false)
 const options = computed(() =>
   [...locations.value]
     .filter((location) => props.includeDisabled || location.status === 'active')
+    .filter((location) => !props.availability || location.availability === props.availability)
     .sort((a, b) => a.path.join('/').localeCompare(b.path.join('/'), 'zh-CN'))
     .map((location) => ({
       label:

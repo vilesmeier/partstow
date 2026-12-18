@@ -22,12 +22,34 @@ from app.core.errors import (
     DomainValidationError,
     NotFoundError,
     PayloadTooLargeError,
+    UnsupportedMediaTypeError,
 )
 from app.models import Attachment, Part, PartAttachment, User
 from app.modules.attachment.schemas import AttachmentView
 from app.modules.audit.service import record_audit
 
 logger = logging.getLogger("partstow.attachments")
+
+
+def _detect_preview_mime(path: Path) -> str | None:
+    try:
+        with path.open("rb") as handle:
+            header = handle.read(32)
+    except OSError:
+        return None
+    if header.startswith(b"%PDF-"):
+        return "application/pdf"
+    if header.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if header.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if header[:6] in {b"GIF87a", b"GIF89a"}:
+        return "image/gif"
+    if header[:4] == b"RIFF" and header[8:12] == b"WEBP":
+        return "image/webp"
+    if header.startswith(b"BM"):
+        return "image/bmp"
+    return None
 
 
 def _clean_text(value: str | None, field: str, max_length: int) -> str | None:
@@ -85,6 +107,7 @@ class AttachmentService:
             size_bytes=attachment.size_bytes,
             sha256=attachment.sha256,
             state=attachment.state,
+            previewable=self._is_previewable(attachment),
             doc_type=link.doc_type,
             note=link.note,
             created_by=attachment.created_by,
@@ -94,6 +117,19 @@ class AttachmentService:
             created_at=attachment.created_at,
             updated_at=attachment.updated_at,
         )
+
+    def _is_previewable(self, attachment: Attachment) -> bool:
+        if (
+            attachment.kind != "file"
+            or attachment.state != "available"
+            or not attachment.storage_key
+        ):
+            return False
+        try:
+            path = self._storage_path(attachment.storage_key)
+        except NotFoundError:
+            return False
+        return path.is_file() and _detect_preview_mime(path) is not None
 
     def _storage_path(self, storage_key: str) -> Path:
         candidate = (self.root / storage_key[:2] / storage_key).resolve()
@@ -292,6 +328,25 @@ class AttachmentService:
                 path,
                 attachment.filename or attachment.title,
                 attachment.mime or "application/octet-stream",
+            )
+
+    def preview_info(self, attachment_id: str) -> tuple[Path, str, str]:
+        with self.db.session() as session:
+            attachment = session.get(Attachment, attachment_id)
+            if attachment is None or attachment.kind != "file":
+                raise NotFoundError("Attachment file not found", code="attachment_not_found")
+            if attachment.state != "available" or not attachment.storage_key:
+                raise NotFoundError("Attachment file not found", code="attachment_not_found")
+            path = self._storage_path(attachment.storage_key)
+            if not path.is_file():
+                raise NotFoundError("Attachment file not found", code="attachment_not_found")
+            preview_mime = _detect_preview_mime(path)
+            if preview_mime is None:
+                raise UnsupportedMediaTypeError()
+            return (
+                path,
+                attachment.filename or attachment.title,
+                preview_mime,
             )
 
     def delete_for_part(self, ctx: ServiceContext, part_id: str, attachment_id: str) -> None:

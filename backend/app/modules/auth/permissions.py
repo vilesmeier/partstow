@@ -11,6 +11,8 @@ from app.modules.auth.models import (
 
 PERMISSION_MATERIAL_EDIT = "material.edit"
 PERMISSION_INVENTORY_WRITE = "inventory.write"
+PERMISSION_BOM_WRITE = "bom.write"
+PERMISSION_PURCHASE_WRITE = "purchase.write"
 PERMISSION_SYSTEM_ADMIN = "system.admin"
 
 ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
@@ -18,6 +20,8 @@ ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
         {
             PERMISSION_MATERIAL_EDIT,
             PERMISSION_INVENTORY_WRITE,
+            PERMISSION_BOM_WRITE,
+            PERMISSION_PURCHASE_WRITE,
             PERMISSION_SYSTEM_ADMIN,
         }
     ),
@@ -25,6 +29,8 @@ ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
         {
             PERMISSION_MATERIAL_EDIT,
             PERMISSION_INVENTORY_WRITE,
+            PERMISSION_BOM_WRITE,
+            PERMISSION_PURCHASE_WRITE,
         }
     ),
     ROLE_OPERATOR: frozenset({PERMISSION_INVENTORY_WRITE}),
@@ -33,7 +39,7 @@ ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
 
 ROLE_DESCRIPTIONS = {
     ROLE_ADMIN: "Full access including system administration",
-    ROLE_EDITOR: "Maintain parts, parameters, inventory, and data",
+    ROLE_EDITOR: "Maintain parts, parameters, inventory, BOMs, purchasing, and data",
     ROLE_OPERATOR: "View data and perform inventory transactions",
     ROLE_VIEWER: "Read-only access",
 }

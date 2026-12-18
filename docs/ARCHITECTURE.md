@@ -4,7 +4,7 @@
 
 关联：[产品需求文档](PRD.md) · [功能清单](FEATURES.md)
 
-本方案以已确认产品约束和正式项目名称 PartStow 为基线，包括不实现采购单价、金额、币种和成本记录，暂不实现条形码、二维码及扫码标签。V0.1.0 已按本架构实现基础后端、前端、迁移与测试；具体实现决策见 [ADR-0002](decisions/ADR-0002-v0.1.0-implementation.md)。真实 Authelia 4.39.28 已验证登录/退出/映射；Docker 镜像与反向代理组合尚未在该开发环境完成实机验证。
+本方案以已确认产品约束和正式项目名称 PartStow 为基线，包括不实现采购单价、金额、币种和成本记录，暂不实现条形码、二维码及扫码标签。V0.1.0 已按本架构实现基础后端、前端、迁移与测试；V0.2.0 已在开发树中增加项目、版本化 BOM、缺料、采购需求/订单/收货、项目领用、替代料、附件安全预览和业务导出。实现决策见 [ADR-0002](decisions/ADR-0002-v0.1.0-implementation.md) 与 [ADR-0003](decisions/ADR-0003-v0.2.0-workflow.md)。真实 Authelia 4.39.28 已验证登录/退出/映射；Docker 镜像与反向代理组合尚未在该开发环境完成实机验证。
 
 ## 1. 架构决策
 
@@ -116,7 +116,8 @@ erDiagram
     BOM_VERSION ||--o{ BOM_ITEM : contains
     PART o|--o{ BOM_ITEM : matched
     PART ||--o{ PURCHASE_REQUEST : requires
-    BOM_ITEM o|--o{ PURCHASE_REQUEST : source
+    PROJECT ||--o{ PURCHASE_REQUEST : sources
+    BOM_VERSION ||--o{ PURCHASE_REQUEST : sources
     SUPPLIER ||--o{ PURCHASE_ORDER : receives
     PURCHASE_ORDER ||--o{ PURCHASE_ITEM : includes
     PART ||--o{ PURCHASE_ITEM : purchases
@@ -126,19 +127,21 @@ erDiagram
     RECEIPT ||--o{ RECEIPT_ITEM : includes
     PURCHASE_ITEM ||--o{ RECEIPT_ITEM : against
     RECEIPT_ITEM ||--o{ STOCK_MOVEMENT : posts
+    PROJECT o|--o{ STOCK_MOVEMENT : attributes
+    BOM_VERSION o|--o{ STOCK_MOVEMENT : attributes
     USER ||--o{ USER_IDENTITY : identifies
     USER ||--o{ USER_ROLE : assigned
     ROLE ||--o{ USER_ROLE : grants
     USER o|--o{ AUDIT_LOG : generates
 ```
 
-图中为主要业务关系，未穷尽标签、替代件、冲销等辅助关系。一个未匹配 BOM 行可以无物料引用。采购分配关联表支持跨来源需求合并。
+图中为主要业务关系，未穷尽标签、替代件、冲销等辅助关系。一个未匹配 BOM 行可以无物料引用。采购分配关联表支持跨来源需求合并；采购需求通过 `source_ref` JSON 保存贡献的 BOM 行快照。
 
 ### 4.2 数据表设计
 
 建议主键使用稳定 UUID（公共 API 字符串）；独立维护可读的内部物料、项目、库位编号。统一 UTC 时间、界面按设置时区显示。历史业务引用对象优先归档而非硬删除。
 
-> V0.1.0 实际落地的 schema 以 Alembic head `372e7769954c` 为准。与下表相比，当前实现已将 `parts.quantity_scale`、`mpn_normalized`、参数模板的 `scale/min_value/max_value` 等字段加入；新增 `user_sessions`、`oidc_states`、`app_settings`、`code_sequences` 等基础设施表；`stock_movements` 当前以 `import_job_id/import_row_number` 记录导入来源，尚未包含 `project_id/receipt_item_id`。项目/BOM/采购/分配/API 凭据等表仅是 V0.2+ 设计，未在 V0.1.0 创建；最终字段以迁移和模型代码为准。
+> V0.2.0 实际落地的 schema 以 Alembic head `f93d81d608cb` 为准（从 V0.1.0 head `372e7769954c` 升级）。V0.1.0 已将 `parts.quantity_scale`、`mpn_normalized`、参数模板的 `scale/min_value/max_value` 等字段加入，并创建 `user_sessions`、`oidc_states`、`app_settings`、`code_sequences` 等基础设施表；V0.2.0 新增 `projects`、`boms`、`bom_versions`、`bom_items`、`purchase_requests`、`purchase_orders`、`purchase_items`、`purchase_allocations`、`receipts`、`receipt_items`，扩展 `alternative_parts` 与 `stock_movements`（`project_id`、`bom_version_id`、`receipt_item_id`），并允许 `import_jobs.type='bom'`。`api_credentials` 仍仅是 V1.0.0 设计，未创建；最终字段以迁移和模型代码为准。
 
 | 表 | 主要字段（略去通用 created_at / updated_at） | 约束 |
 |---|---|---|
@@ -149,30 +152,30 @@ erDiagram
 | parameter_definitions | id,category_id,key,label,data_type,unit_family,base_unit,required,options_json | category+key 唯一，允许继承 |
 | parameter_values | id,part_id,definition_id,value_text,value_number,value_bool,value_option | part+definition 唯一；类型一致、标准单位 |
 | tags / part_tags | id,name / part_id,tag_id | 关联唯一 |
-| alternative_parts | part_id,alternative_part_id,note | 禁止自关联，不默认替换 |
+| alternative_parts | id,part_id,alternative_part_id,note | 禁止自关联；同一对唯一；不默认替换 |
 | supplier_parts | id,part_id,supplier_id,sku,url,observed_at | 供应商范围内 SKU 查重；无价格字段 |
 | locations | id,parent_id,code,name,status,availability | code 唯一；禁止循环；区分隔离 |
 | stock_lots | id,part_id,lot_code,external_lot,source,received_at,mfg_date,expiry_date,note | part_id+lot_code 唯一 |
 | stock_items | id,lot_id,location_id,quantity,revision | lot_id+location_id 唯一；quantity >= 0 |
-| stock_movements | id,stock_item_id,type,delta_qty,before_qty,after_qty,group_id,project_id,receipt_item_id,reversal_of_id,actor_id,reason,occurred_at | before+delta=after；不可原地修改 |
+| stock_movements | id,stock_item_id,type,delta_qty,before_qty,after_qty,group_id,project_id,bom_version_id,receipt_item_id,reversal_of_id,actor_id,reason,occurred_at,import_job_id,import_row_number | before+delta=after；不可原地修改；来源关联仅随业务事务写入 |
 | idempotency_keys | scope,key,request_hash,result_ref | scope+key 唯一；与事务同时提交 |
-| projects | id,code,name,status,description,external_url,owner_id | code 唯一 |
+| projects | id,code,name,status,description,owner_id,external_url,code_url,eda_url | code 唯一；归档代替删除 |
 | boms | id,project_id,code,name | 同项目 code 唯一 |
-| bom_versions | id,bom_id,version,state,created_by,released_at | bom+version 唯一；发布后锁定 |
-| bom_items | id,bom_version_id,part_id,designators,quantity,unit,raw_mpn,raw_package,raw_name,snapshot_json | quantity>0；part_id 可以为空 |
-| purchase_requests | id,part_id,source_type,bom_item_id,source_ref,requested_qty,state,notes | 正数数量；保留来源 |
-| purchase_orders | id,supplier_id,order_no,state,ordered_at,closed_at,notes | 状态合法；无金额、币种 |
-| purchase_items | id,purchase_order_id,part_id,supplier_part_id,qty_ordered,qty_cancelled | qty_ordered>0；累计有效收货及取消不超订单 |
-| purchase_allocations | purchase_item_id,purchase_request_id,allocated_qty | 多采购来源的数量分配 |
-| receipts | id,purchase_order_id,state,confirmed_by,confirmed_at | 幂等键保护收货确认 |
-| receipt_items | id,receipt_id,purchase_item_id,disposition,quantity,lot_id,location_id | disposition 为合格/隔离/拒收；拒收不产生库存 |
+| bom_versions | id,bom_id,version,state,created_by,released_by,released_at,archived_at | bom+version 唯一；发布后锁定 |
+| bom_items | id,bom_version_id,part_id,designators,quantity,quantity_scale,unit,raw_internal_code,raw_manufacturer,raw_mpn,raw_package,raw_name,sort_order,snapshot_json | quantity>0；part_id 可以为空；位号在版本内重复检查 |
+| purchase_requests | id,part_id,project_id,bom_version_id,source_type,source_demand_qty,requested_qty,planned_quantity,basis,state,dedupe_key,source_ref,notes,confirmed_at,cancelled_at | 正数数量；来源字段与 BOM 版本关联；去重键唯一 |
+| purchase_orders | id,supplier_id,order_no,state,ordered_at,closed_at,cancelled_at,notes | 状态合法；同供应商订单号唯一；无金额、币种 |
+| purchase_items | id,purchase_order_id,part_id,supplier_part_id,url,qty_ordered,qty_cancelled,qty_received,sort_order | qty_ordered>0；取消+有效收货不超订单 |
+| purchase_allocations | id,purchase_item_id,purchase_request_id,allocated_qty | 同一订单项+需求唯一；多采购来源的数量分配 |
+| receipts | id,purchase_order_id,state,confirmed_by,confirmed_at,notes | 幂等键保护收货确认 |
+| receipt_items | id,receipt_id,purchase_item_id,disposition,quantity,reason,lot_id,location_id | disposition 为合格/隔离/拒收；拒收不产生库存 |
 | attachments | id,kind,storage_key,url,filename,mime,size_bytes,sha256,state,created_by | file/link 互斥，随机存储路径 |
 | part_attachments | part_id,attachment_id,doc_type | 不重复引用 |
 | users | id,username,display_name,status,local_password_hash | OIDC 用户可无本地密码 |
 | user_identities | id,user_id,issuer,subject | issuer+subject 唯一 |
 | roles / user_roles | id,name / user_id,role_id | 角色关联唯一 |
 | audit_logs | id,actor_id,action,target_type,target_id,summary,request_id,occurred_at,result | 不记录秘密值 |
-| import_jobs | id,type,status,source_hash,policy_json,result_json,actor_id | 预览、确认、错误与重试记录 |
+| import_jobs | id,type,status,source_hash,policy_json,result_json,actor_id | type 支持 parts/opening_stock/bom；预览、确认、错误与重试记录 |
 | api_credentials | id,provider,secret_ref,status,config_json | 仅引用密钥或受保护值 |
 
 后续经确认才能增加 stock_reservations、notification_events。当前模型不含价格、币种、成本、扫码标签等表或字段。
@@ -221,6 +224,8 @@ sequenceDiagram
 5. 未匹配、不可换算的物料单独显示待处理，不能宣称齐套。
 6. 结果标记计算时间；不锁定库存。多项目采购合并需对总需求只抵扣一次共同库存，去重相同来源/版本/计划。
 
+实现中 BOM 行保留原始位号、MPN、名称、封装与原始内部编号；发布版本写入物料身份和有效参数快照，已发布或归档版本只读。缺料行数量按 BOM 单位记录，只有现有单位族内的换算才进入需求聚合，精度不足、未匹配、不可换算及固定精度溢出的行都进入待处理列表。缺料转采购需求保存 `source_demand_qty`、贡献 BOM 行快照和计算时点；合并预览重新汇总源需求并一次性扣除共享的可用库存与已确认在途，订单数量不得超过所选采购需求的剩余可分配数量。
+
 ### 5.3 采购收货
 
 ```mermaid
@@ -246,9 +251,11 @@ sequenceDiagram
 
 同一订单项可以分多次收货，合格和隔离品为实物收货并进入相应库位；拒收不进入库存、不视为有效收货。采购数量以订单行关联供应商和物料为主，不涉及价格计算。超量、关闭及并发收货必须原子校验。
 
+实现中收货确认、收货行、库存/批次/流水、订单有效收货数量和审计同事务提交；订单行保存 `qty_ordered/qty_cancelled/qty_received`，关闭剩余数量只增加取消数量并保留已收历史。收货接口按订单行/订单加锁并在并发测试中验证不超收；`Idempotency-Key` 可重放原结果。通用库存冲销拒绝带 `receipt_item_id` 的采购收货流水，避免绕过采购数量状态。
+
 ## 6. 接口、认证及安全
 
-统一采用 REST API（`/api/v1`）、原生 OIDC 及本地管理员、RBAC。详细契约见 [api.md](api.md)，安全要求及角色映射见 [security.md](security.md)。
+统一采用 REST API（`/api/v1`）、原生 OIDC 及本地管理员、RBAC。V0.2.0 在 `material.edit`、`inventory.write`、`system.admin` 之外增加 `bom.write` 与 `purchase.write`；Admin/Editor 可维护 BOM 与采购，Operator/Viewer 对 BOM/采购只读，Operator 仍保留库存写入以执行项目领用。详细契约见 [api.md](api.md)，安全要求及角色映射见 [security.md](security.md)。附件安全预览只根据实际字节识别光栅图片与 PDF，其他文件和外部链接不会内联渲染。
 
 ## 7. 部署与运维
 
@@ -258,7 +265,7 @@ sequenceDiagram
 
 ```text
 partstow/
-├── backend/                   # 后端，V0.1.0 已实现
+├── backend/                   # 后端，V0.2.0 开发树
 │   ├── app/
 │   │   ├── core/
 │   │   ├── api/v1/
@@ -273,7 +280,7 @@ partstow/
 │   │   └── infrastructure/
 │   ├── migrations/
 │   └── tests/
-├── frontend/                  # 前端，V0.1.0 已实现
+├── frontend/                  # 前端，V0.2.0 开发树
 │   ├── src/
 │   │   ├── api/
 │   │   ├── components/

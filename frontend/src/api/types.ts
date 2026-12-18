@@ -18,7 +18,7 @@ export type PartMutableStatus = 'active' | 'inactive'
 export type LocationStatus = 'active' | 'disabled'
 export type LocationAvailability = 'normal' | 'quarantine'
 export type ParameterDataType = 'text' | 'number' | 'boolean' | 'enum'
-export type ImportType = 'parts' | 'opening_stock'
+export type ImportType = 'parts' | 'opening_stock' | 'bom'
 export type ImportMode = 'create' | 'update'
 export type ImportMatchField = 'internal_code' | 'manufacturer_mpn'
 
@@ -316,6 +316,7 @@ export interface PartRead {
   tags: string[]
   available_stock: string
   physical_stock: string
+  in_transit: string
   stock_status: string
   created_at: string
   updated_at: string
@@ -355,6 +356,79 @@ export interface PartDetail extends PartRead {
   parameters: PartParameterValueView[]
   supplier_parts: SupplierPartView[]
   duplicate_candidates: DuplicateCandidateView[]
+  project_references: PartProjectReferenceView[]
+  purchase_history: PartPurchaseHistoryView[]
+}
+
+export interface PartProjectReferenceView {
+  project_id: string
+  project_code: string
+  project_name: string
+  bom_id: string
+  bom_code: string
+  bom_name: string
+  bom_version_id: string
+  version: string
+  state: string
+  bom_item_id: string
+  designators: string | null
+  quantity: string
+  quantity_scale: number
+  unit: string
+  sort_order: number
+}
+
+export interface PartPurchaseHistoryView {
+  order_id: string
+  order_no: string | null
+  supplier_id: string
+  supplier_name: string
+  order_state: string
+  ordered_at: string | null
+  closed_at: string | null
+  cancelled_at: string | null
+  item_id: string
+  supplier_part_id: string | null
+  supplier_sku: string | null
+  url: string | null
+  qty_ordered: string
+  qty_received: string
+  qty_cancelled: string
+  qty_pending: string
+  unit: string
+  quantity_scale: number
+  created_at: string
+}
+
+export interface AlternativePartTargetView {
+  id: string
+  internal_code: string
+  name: string
+  manufacturer_name: string | null
+  mpn: string | null
+  package: string | null
+  base_unit: string
+  quantity_scale: number
+  status: PartStatus
+}
+
+export interface AlternativePartView {
+  id: string
+  part_id: string
+  alternative_part_id: string
+  alternative: AlternativePartTargetView
+  note: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface AlternativePartCreate {
+  alternative_part_id: string
+  note?: string | null
+}
+
+export interface AlternativePartUpdate {
+  note?: string | null
 }
 
 export interface PartCreate {
@@ -539,6 +613,15 @@ export interface MovementView {
   occurred_at: string
   import_job_id: string | null
   import_row_number: number | null
+  project_id: string | null
+  project_code: string | null
+  project_name: string | null
+  bom_version_id: string | null
+  bom_version: string | null
+  bom_id: string | null
+  bom_code: string | null
+  bom_name: string | null
+  receipt_item_id: string | null
 }
 
 export interface ReceiveRequest {
@@ -559,6 +642,8 @@ export interface IssueRequest {
   stock_item_id: string
   quantity: string
   reason?: string | null
+  project_id?: string | null
+  bom_version_id?: string | null
 }
 
 export interface TransferRequest {
@@ -619,6 +704,7 @@ export interface AttachmentView {
   size_bytes: number | null
   sha256: string | null
   state: string
+  previewable: boolean
   doc_type: string | null
   note: string | null
   created_by: string
@@ -633,6 +719,7 @@ export interface ImportOptions {
   mode: ImportMode
   match_field: ImportMatchField
   update_fields: string[]
+  bom_version_id?: string | null
 }
 
 export interface ImportRowView {
@@ -707,10 +794,637 @@ export interface DashboardView {
   active_part_count: number
   active_category_count: number
   active_location_count: number
+  active_project_count: number
   stock_by_unit: StockByUnit[]
+  in_transit_by_unit: InTransitByUnit[]
+  pending_bom_item_count: number
+  open_purchase_request_count: number
+  awaiting_receipt_order_count: number
+  awaiting_receipt_orders: PurchaseOrderSummary[]
   low_stock_items: PartRead[]
   out_of_stock_items: PartRead[]
   recent_movements: MovementView[]
+}
+
+export interface InTransitByUnit {
+  unit: string
+  quantity: string
+}
+
+// ---------------------------------------------------------------- projects & BOMs
+export type ProjectStatus = 'active' | 'archived'
+export type BomVersionState = 'draft' | 'released' | 'archived'
+export type ShortageBasis = 'realtime' | 'projected'
+
+export interface ProjectCreate {
+  code: string
+  name: string
+  description?: string | null
+  owner_id?: string | null
+  external_url?: string | null
+  code_url?: string | null
+  eda_url?: string | null
+}
+
+export interface ProjectUpdate {
+  code?: string
+  name?: string
+  description?: string | null
+  owner_id?: string | null
+  external_url?: string | null
+  code_url?: string | null
+  eda_url?: string | null
+}
+
+export interface ProjectOwnerOptionView {
+  id: string
+  username: string
+  display_name: string
+}
+
+export interface ProjectView {
+  id: string
+  code: string
+  name: string
+  description: string | null
+  status: ProjectStatus
+  owner_id: string | null
+  owner_username: string | null
+  owner_display_name: string | null
+  external_url: string | null
+  code_url: string | null
+  eda_url: string | null
+  bom_count: number
+  created_at: string
+  updated_at: string
+}
+
+export interface BomCreate {
+  code: string
+  name: string
+}
+
+export interface BomUpdate {
+  code?: string
+  name?: string
+}
+
+export interface BomVersionCreate {
+  version: string
+  copy_from_version_id?: string | null
+}
+
+export interface BomVersionSummary {
+  id: string
+  bom_id: string
+  version: string
+  state: BomVersionState
+  created_by: string
+  created_by_username: string
+  released_by: string | null
+  released_by_username: string | null
+  released_at: string | null
+  archived_at: string | null
+  item_count: number
+  created_at: string
+  updated_at: string
+}
+
+export interface BomView {
+  id: string
+  project_id: string
+  project_code: string
+  project_name: string
+  code: string
+  name: string
+  version_count: number
+  versions: BomVersionSummary[]
+  created_at: string
+  updated_at: string
+}
+
+export interface ProjectDetail extends ProjectView {
+  boms: BomView[]
+}
+
+export interface PartReferenceView {
+  id: string
+  internal_code: string
+  name: string
+  manufacturer_id: string | null
+  manufacturer_name: string | null
+  mpn: string | null
+  package: string | null
+  base_unit: string
+  quantity_scale: number
+  status: string
+}
+
+export interface BomSnapshotPart {
+  id: string
+  internal_code: string
+  name: string
+  category_id: string
+  category_name: string
+  manufacturer_id: string | null
+  manufacturer_name: string | null
+  mpn: string | null
+  package: string | null
+  description: string | null
+  base_unit: string
+  quantity_scale: number
+  status: string
+  tags: string[]
+}
+
+export interface BomSnapshotParameter {
+  definition_id: string
+  key: string
+  label: string
+  data_type: string
+  unit_family: string | null
+  base_unit: string | null
+  scale: number | null
+  value: string | boolean | null
+  value_unit: string | null
+  inherited: boolean
+  source_category_name: string
+}
+
+export interface BomItemSnapshot {
+  captured_at: string
+  part: BomSnapshotPart
+  parameters: BomSnapshotParameter[]
+}
+
+export interface BomItemCreate {
+  part_id?: string | null
+  designators?: string | null
+  quantity: string
+  quantity_scale?: number | null
+  unit?: string | null
+  raw_internal_code?: string | null
+  raw_manufacturer?: string | null
+  raw_mpn?: string | null
+  raw_name?: string | null
+  raw_package?: string | null
+  sort_order?: number | null
+}
+
+export interface BomItemUpdate {
+  part_id?: string | null
+  designators?: string | null
+  quantity?: string
+  quantity_scale?: number | null
+  unit?: string | null
+  raw_internal_code?: string | null
+  raw_manufacturer?: string | null
+  raw_mpn?: string | null
+  raw_name?: string | null
+  raw_package?: string | null
+  sort_order?: number | null
+}
+
+export interface BomItemView {
+  id: string
+  bom_version_id: string
+  sort_order: number
+  designators: string | null
+  quantity: string
+  quantity_scale: number
+  unit: string
+  raw_internal_code: string | null
+  raw_manufacturer: string | null
+  raw_mpn: string | null
+  raw_name: string | null
+  raw_package: string | null
+  part: PartReferenceView | null
+  candidates: PartReferenceView[]
+  snapshot: BomItemSnapshot | null
+  created_at: string
+  updated_at: string
+}
+
+export interface BomVersionDetail {
+  id: string
+  bom_id: string
+  project_id: string
+  project_code: string
+  project_name: string
+  bom_code: string
+  bom_name: string
+  version: string
+  state: BomVersionState
+  created_by: string
+  created_by_username: string
+  released_by: string | null
+  released_by_username: string | null
+  released_at: string | null
+  archived_at: string | null
+  items: BomItemView[]
+  created_at: string
+  updated_at: string
+}
+
+export interface StockLocationQuantityView {
+  location_id: string
+  location_code: string
+  location_name: string
+  availability: string
+  quantity: string
+}
+
+export interface ShortagePartView {
+  part_id: string
+  internal_code: string
+  name: string
+  manufacturer_name: string | null
+  mpn: string | null
+  package: string | null
+  base_unit: string
+  quantity_scale: number
+  per_unit_quantity: string
+  requirement: string
+  physical_stock: string
+  available_stock: string
+  in_transit: string
+  realtime_shortage: string
+  projected_shortage: string
+  stock_locations: StockLocationQuantityView[]
+  bom_item_ids: string[]
+  designators: string[]
+}
+
+export interface ShortagePendingItemView {
+  bom_item_id: string
+  sort_order: number
+  designators: string | null
+  quantity: string
+  quantity_scale: number
+  unit: string
+  raw_internal_code: string | null
+  raw_manufacturer: string | null
+  raw_mpn: string | null
+  raw_name: string | null
+  raw_package: string | null
+  part_id: string | null
+  part_internal_code: string | null
+  part_name: string | null
+  part_base_unit: string | null
+  part_quantity_scale: number | null
+  reason: string
+  message: string
+}
+
+export interface ShortageView {
+  bom_version_id: string
+  bom_id: string
+  project_id: string
+  project_code: string
+  project_name: string
+  bom_code: string
+  bom_name: string
+  version: string
+  state: BomVersionState
+  planned_quantity: number
+  calculated_at: string
+  parts: ShortagePartView[]
+  pending: ShortagePendingItemView[]
+}
+
+export interface ShortageConversionItem {
+  part_id: string
+  quantity: string
+}
+
+export interface ShortageConversionRequest {
+  planned_quantity: number
+  basis: ShortageBasis
+  items?: ShortageConversionItem[] | null
+  notes?: string | null
+}
+
+export interface BomVersionConversionCreatedItem {
+  purchase_request_id: string
+  part_id: string
+  requested_qty: string
+}
+
+export interface ShortageConversionResult {
+  planned_quantity: number
+  basis: ShortageBasis
+  created: BomVersionConversionCreatedItem[]
+}
+
+export interface BomImportCandidateView {
+  part_id: string
+  internal_code: string
+  name: string
+  manufacturer_name: string | null
+  mpn: string | null
+  package: string | null
+  base_unit: string
+  status: string
+}
+
+// ---------------------------------------------------------------- purchase
+export type PurchaseRequestSourceType = 'manual' | 'shortage' | 'low_stock'
+export type PurchaseRequestState = 'open' | 'confirmed' | 'cancelled'
+export type PurchaseOrderState =
+  | 'draft'
+  | 'ordered'
+  | 'partially_received'
+  | 'received'
+  | 'cancelled'
+  | 'closed_partial'
+export type ReceiptDisposition = 'qualified' | 'quarantine' | 'rejected'
+
+export interface PurchaseRequestCreate {
+  part_id: string
+  quantity: string
+  notes?: string | null
+}
+
+export interface PurchaseRequestUpdate {
+  quantity?: string
+  notes?: string | null
+}
+
+export interface PurchaseRequestView {
+  id: string
+  part_id: string
+  part_internal_code: string
+  part_name: string
+  part_base_unit: string
+  part_quantity_scale: number
+  source_type: PurchaseRequestSourceType
+  state: PurchaseRequestState
+  project_id: string | null
+  project_code: string | null
+  project_name: string | null
+  bom_version_id: string | null
+  bom_version: string | null
+  bom_code: string | null
+  bom_name: string | null
+  planned_quantity: number | null
+  basis: ShortageBasis | null
+  source_demand_qty: string
+  requested_qty: string
+  allocated_qty: string
+  remaining_qty: string
+  source_ref: Record<string, unknown> | null
+  notes: string | null
+  confirmed_at: string | null
+  cancelled_at: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface PurchaseRequestAllocationView {
+  id: string
+  purchase_order_id: string
+  order_no: string | null
+  supplier_id: string
+  supplier_name: string
+  purchase_item_id: string
+  order_state: PurchaseOrderState
+  allocated_qty: string
+  created_at: string
+}
+
+export interface PurchaseRequestDetail extends PurchaseRequestView {
+  allocations: PurchaseRequestAllocationView[]
+}
+
+export interface PurchaseMergeRequest {
+  request_ids: string[]
+  basis: ShortageBasis
+}
+
+export interface PurchaseMergeAllocationView {
+  purchase_request_id: string
+  quantity: string
+}
+
+export interface PurchaseMergeSourceView {
+  request_id: string
+  source_type: PurchaseRequestSourceType
+  state: PurchaseRequestState
+  project_id: string | null
+  project_code: string | null
+  project_name: string | null
+  bom_version_id: string | null
+  bom_version: string | null
+  bom_code: string | null
+  bom_name: string | null
+  planned_quantity: number | null
+  basis: ShortageBasis | null
+  requested_qty: string
+  allocated_qty: string
+  remaining_qty: string
+  source_demand_qty: string
+}
+
+export interface PurchaseMergePartView {
+  part_id: string
+  part_internal_code: string
+  part_name: string
+  part_manufacturer_name: string | null
+  part_mpn: string | null
+  part_package: string | null
+  part_base_unit: string
+  part_quantity_scale: number
+  part_status: string
+  source_demand_qty: string
+  before_qty: string
+  after_qty: string
+  realtime_shortage: string
+  projected_shortage: string
+  available_qty: string
+  in_transit_qty: string
+  order_qty: string
+  uncovered_qty: string
+  sources: PurchaseMergeSourceView[]
+  allocations: PurchaseMergeAllocationView[]
+}
+
+export interface PurchaseMergePreview {
+  request_ids: string[]
+  basis: ShortageBasis
+  calculated_at: string
+  parts: PurchaseMergePartView[]
+}
+
+export interface LowStockGenerateRequest {
+  part_ids?: string[] | null
+  notes?: string | null
+}
+
+export interface LowStockSkippedView {
+  part_id: string
+  internal_code: string | null
+  reason: string
+  message: string
+}
+
+export interface LowStockGenerationResult {
+  created: PurchaseRequestView[]
+  skipped: LowStockSkippedView[]
+}
+
+export interface PurchaseOrderItemInput {
+  part_id: string
+  quantity: string
+  supplier_part_id?: string | null
+  url?: string | null
+}
+
+export interface PurchaseOrderCreate {
+  supplier_id: string
+  order_no?: string | null
+  notes?: string | null
+  items: PurchaseOrderItemInput[]
+}
+
+export interface PurchaseOrderDraftUpdate {
+  supplier_id?: string
+  order_no?: string | null
+  notes?: string | null
+  items?: PurchaseOrderItemInput[]
+}
+
+export interface PurchaseOrderConfirm {
+  ordered_at?: string | null
+}
+
+export interface PurchaseOrderAdjustItem {
+  purchase_item_id: string
+  quantity: string
+}
+
+export interface PurchaseOrderAdjust {
+  items: PurchaseOrderAdjustItem[]
+  reason: string
+}
+
+export interface PurchaseOrderChannelSelection {
+  part_id: string
+  supplier_part_id?: string | null
+  url?: string | null
+}
+
+export interface PurchaseOrderFromRequestsCreate {
+  supplier_id: string
+  order_no?: string | null
+  ordered_at?: string | null
+  notes?: string | null
+  request_ids: string[]
+  basis: ShortageBasis
+  channels?: PurchaseOrderChannelSelection[]
+}
+
+export interface PurchaseAllocationView {
+  id: string
+  purchase_request_id: string
+  allocated_qty: string
+  source_type: PurchaseRequestSourceType
+  project_code: string | null
+  bom_version: string | null
+}
+
+export interface PurchaseOrderItemView {
+  id: string
+  part_id: string
+  part_internal_code: string
+  part_name: string
+  part_manufacturer_name: string | null
+  part_mpn: string | null
+  part_package: string | null
+  part_base_unit: string
+  part_quantity_scale: number
+  supplier_part_id: string | null
+  supplier_sku: string | null
+  url: string | null
+  qty_ordered: string
+  qty_received: string
+  qty_cancelled: string
+  qty_pending: string
+  sort_order: number
+  allocations: PurchaseAllocationView[]
+  created_at: string
+  updated_at: string
+}
+
+export interface ReceiptItemView {
+  id: string
+  purchase_item_id: string
+  part_id: string
+  part_internal_code: string
+  part_name: string
+  disposition: ReceiptDisposition
+  quantity: string
+  unit: string
+  reason: string | null
+  lot_id: string | null
+  lot_code: string | null
+  location_id: string | null
+  location_code: string | null
+  location_name: string | null
+  created_at: string
+}
+
+export interface ReceiptView {
+  id: string
+  purchase_order_id: string
+  state: string
+  confirmed_by: string
+  confirmed_by_username: string
+  confirmed_at: string
+  notes: string | null
+  items: ReceiptItemView[]
+  created_at: string
+}
+
+export interface PurchaseOrderSummary {
+  id: string
+  supplier_id: string
+  supplier_name: string
+  order_no: string | null
+  state: PurchaseOrderState
+  ordered_at: string | null
+  closed_at: string | null
+  cancelled_at: string | null
+  notes: string | null
+  item_count: number
+  created_at: string
+  updated_at: string
+}
+
+export interface PurchaseOrderDetail extends PurchaseOrderSummary {
+  items: PurchaseOrderItemView[]
+  receipts: ReceiptView[]
+}
+
+export interface PurchaseReceiptItemInput {
+  purchase_item_id: string
+  disposition: ReceiptDisposition
+  quantity: string
+  location_id?: string | null
+  lot_code?: string | null
+  external_lot?: string | null
+  mfg_date?: string | null
+  expiry_date?: string | null
+  reason?: string | null
+}
+
+export interface PurchaseReceiptCreate {
+  items: PurchaseReceiptItemInput[]
+  notes?: string | null
+}
+
+export interface PurchaseReceiptResult {
+  receipt: ReceiptView
+  order: PurchaseOrderDetail
 }
 
 export interface ApiErrorBody {

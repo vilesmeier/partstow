@@ -33,6 +33,8 @@ const NAV_ITEMS = [
   { key: 'directory', label: '制造商与供应商', path: '/directory' },
   { key: 'locations', label: '库位', path: '/locations' },
   { key: 'inventory', label: '库存', path: '/inventory' },
+  { key: 'projects', label: '项目', path: '/projects' },
+  { key: 'purchase', label: '采购', path: '/purchase' },
   { key: 'imports', label: '导入', path: '/imports' },
   { key: 'system', label: '系统管理', path: '/system', permission: 'system.admin' },
 ] as const
@@ -53,6 +55,8 @@ const activeKey = computed(() => {
   if (name === 'part-detail' || name === 'part-new' || name === 'part-edit' || name === 'parts-bulk-edit') {
     return 'parts'
   }
+  if (name === 'project-detail' || name === 'bom-detail') return 'projects'
+  if (name === 'purchase-order-detail') return 'purchase'
   const item = navItems.value.find((entry) => entry.path === route.path)
   return item?.key ?? (name === 'dashboard' ? 'dashboard' : name)
 })

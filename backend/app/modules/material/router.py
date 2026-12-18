@@ -18,6 +18,9 @@ from app.models import Manufacturer, Supplier
 from app.modules.auth.permissions import PERMISSION_MATERIAL_EDIT
 from app.modules.material.part_service import PartService
 from app.modules.material.schemas import (
+    AlternativePartCreate,
+    AlternativePartUpdate,
+    AlternativePartView,
     BulkEditCommitResult,
     BulkEditPreview,
     BulkEditRequest,
@@ -149,6 +152,11 @@ def list_part_supplier_parts(part_id: str, db: DatabaseDep) -> list[SupplierPart
     return PartService(db).list_supplier_parts(part_id)
 
 
+@part_read.get("/{part_id}/alternatives", response_model=list[AlternativePartView])
+def list_part_alternatives(part_id: str, db: DatabaseDep) -> list[AlternativePartView]:
+    return PartService(db).list_alternatives(part_id)
+
+
 @tag_read.get("", response_model=list[TagView])
 def list_tags(db: DatabaseDep) -> list[TagView]:
     return PartService(db).list_tags()
@@ -247,6 +255,45 @@ def delete_supplier_part(
     ctx: ServiceContextDep,
 ) -> Response:
     PartService(db).delete_supplier_part(ctx, part_id, supplier_part_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@part_write.post(
+    "/{part_id}/alternatives",
+    response_model=AlternativePartView,
+    status_code=status.HTTP_201_CREATED,
+)
+def add_alternative(
+    part_id: str,
+    payload: AlternativePartCreate,
+    db: DatabaseDep,
+    ctx: ServiceContextDep,
+) -> AlternativePartView:
+    return PartService(db).add_alternative(ctx, part_id, payload)
+
+
+@part_write.patch("/{part_id}/alternatives/{alternative_id}", response_model=AlternativePartView)
+def update_alternative(
+    part_id: str,
+    alternative_id: str,
+    payload: AlternativePartUpdate,
+    db: DatabaseDep,
+    ctx: ServiceContextDep,
+) -> AlternativePartView:
+    return PartService(db).update_alternative(ctx, part_id, alternative_id, payload)
+
+
+@part_write.delete(
+    "/{part_id}/alternatives/{alternative_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def delete_alternative(
+    part_id: str,
+    alternative_id: str,
+    db: DatabaseDep,
+    ctx: ServiceContextDep,
+) -> Response:
+    PartService(db).delete_alternative(ctx, part_id, alternative_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

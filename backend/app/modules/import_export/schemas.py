@@ -5,7 +5,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-ImportType = Literal["parts", "opening_stock"]
+ImportType = Literal["parts", "opening_stock", "bom"]
 ImportMode = Literal["create", "update"]
 ImportMatchField = Literal["internal_code", "manufacturer_mpn"]
 
@@ -15,6 +15,7 @@ class ImportOptions(BaseModel):
     mode: ImportMode = "create"
     match_field: ImportMatchField = "internal_code"
     update_fields: list[str] = Field(default_factory=list)
+    bom_version_id: str | None = Field(default=None, max_length=36)
 
 
 class ImportRowView(BaseModel):

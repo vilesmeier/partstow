@@ -12,7 +12,16 @@ from sqlalchemy import func, select
 from app.core.config import Settings
 from app.core.db import Database
 from app.core.errors import ConflictError
-from app.models import Attachment, Part, StockItem
+from app.models import (
+    Attachment,
+    BomItem,
+    BomVersion,
+    Part,
+    Project,
+    PurchaseOrder,
+    PurchaseRequest,
+    StockItem,
+)
 from app.modules.system.backup import BackupService
 
 
@@ -44,6 +53,51 @@ def seed_backup_source(auth_client: TestClient) -> dict:
         },
     )
     assert receive.status_code == 200, receive.text
+    project = auth_client.post("/api/v1/projects", json={"code": "BAK-P", "name": "Backup Project"})
+    assert project.status_code == 201, project.text
+    bom = auth_client.post(
+        f"/api/v1/projects/{project.json()['id']}/boms",
+        json={"code": "MAIN", "name": "Backup BOM"},
+    )
+    assert bom.status_code == 201, bom.text
+    version = auth_client.post(f"/api/v1/boms/{bom.json()['id']}/versions", json={"version": "A"})
+    assert version.status_code == 201, version.text
+    item = auth_client.post(
+        f"/api/v1/bom-versions/{version.json()['id']}/items",
+        json={
+            "part_id": part.json()["id"],
+            "designators": "Q1",
+            "quantity": "1",
+            "unit": "pcs",
+        },
+    )
+    assert item.status_code == 201, item.text
+    released = auth_client.post(f"/api/v1/bom-versions/{version.json()['id']}/release")
+    assert released.status_code == 200, released.text
+    request = auth_client.post(
+        "/api/v1/purchase-requests",
+        json={"part_id": part.json()["id"], "quantity": "2"},
+    )
+    assert request.status_code == 201, request.text
+    confirmed_request = auth_client.post(
+        f"/api/v1/purchase-requests/{request.json()['id']}/confirm"
+    )
+    assert confirmed_request.status_code == 200, confirmed_request.text
+    supplier = auth_client.post("/api/v1/suppliers", json={"name": "Backup Supplier"})
+    assert supplier.status_code == 201, supplier.text
+    order = auth_client.post(
+        "/api/v1/purchase-orders",
+        json={
+            "supplier_id": supplier.json()["id"],
+            "order_no": "BAK-ORDER",
+            "items": [{"part_id": part.json()["id"], "quantity": "2"}],
+        },
+    )
+    assert order.status_code == 201, order.text
+    confirmed_order = auth_client.post(
+        f"/api/v1/purchase-orders/{order.json()['id']}/confirm", json={}
+    )
+    assert confirmed_order.status_code == 200, confirmed_order.text
     upload = auth_client.post(
         f"/api/v1/parts/{part.json()['id']}/attachments",
         data={"title": "Backup file"},
@@ -53,6 +107,10 @@ def seed_backup_source(auth_client: TestClient) -> dict:
     return {
         "part_id": part.json()["id"],
         "attachment_id": upload.json()["id"],
+        "project_id": project.json()["id"],
+        "bom_version_id": version.json()["id"],
+        "request_id": request.json()["id"],
+        "order_id": order.json()["id"],
     }
 
 
@@ -88,6 +146,15 @@ def test_sqlite_backup_and_restore_roundtrip(auth_client: TestClient, db: Databa
     try:
         with restored_db.session() as session:
             assert session.scalar(select(func.count()).select_from(Part)) == 1
+            assert session.scalar(select(func.count()).select_from(Project)) == 1
+            assert session.scalar(select(func.count()).select_from(BomVersion)) == 1
+            assert session.scalar(select(func.count()).select_from(BomItem)) == 1
+            assert session.scalar(select(func.count()).select_from(PurchaseRequest)) == 1
+            assert session.scalar(select(func.count()).select_from(PurchaseOrder)) == 1
+            restored_order = session.get(PurchaseOrder, ids["order_id"])
+            assert restored_order is not None and restored_order.state == "ordered"
+            restored_request = session.get(PurchaseRequest, ids["request_id"])
+            assert restored_request is not None and restored_request.state == "confirmed"
             item = session.scalar(select(StockItem))
             assert item is not None and item.quantity == 7
             attachment = session.get(Attachment, ids["attachment_id"])
@@ -141,6 +208,10 @@ def test_postgresql_backup_and_restore_roundtrip(
         try:
             with restored_db.session() as session:
                 assert session.scalar(select(func.count()).select_from(Part)) == 1
+                assert session.scalar(select(func.count()).select_from(Project)) == 1
+                assert session.scalar(select(func.count()).select_from(BomVersion)) == 1
+                assert session.scalar(select(func.count()).select_from(PurchaseRequest)) == 1
+                assert session.scalar(select(func.count()).select_from(PurchaseOrder)) == 1
                 item = session.scalar(select(StockItem))
                 assert item is not None and item.quantity == 7
                 assert session.scalar(select(func.count()).select_from(Attachment)) == 1

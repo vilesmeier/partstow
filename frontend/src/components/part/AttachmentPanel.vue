@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref, watch } from 'vue'
-import { NButton, NInput, NTag, useDialog, useMessage } from 'naive-ui'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { NButton, NInput, NModal, NTag, useDialog, useMessage } from 'naive-ui'
 
 import { attachmentsApi } from '@/api/endpoints'
 import type { AttachmentView } from '@/api/types'
@@ -34,6 +34,31 @@ const fileForm = reactive<{ file: File | null; title: string; doc_type: string; 
   note: '',
 })
 const linkForm = reactive({ title: '', url: '', doc_type: '', note: '' })
+const previewAttachment = ref<AttachmentView | null>(null)
+const previewOpen = computed({
+  get: () => previewAttachment.value !== null,
+  set: (value: boolean) => {
+    if (!value) previewAttachment.value = null
+  },
+})
+const previewIsImage = computed(
+  () => previewAttachment.value?.mime?.toLowerCase().startsWith('image/') ?? false,
+)
+
+function canPreview(attachment: AttachmentView): boolean {
+  if (attachment.kind !== 'file' || !attachment.previewable) return false
+  const mime = (attachment.mime ?? '').toLowerCase()
+  return mime.startsWith('image/') || mime === 'application/pdf'
+}
+
+function previewUrl(attachmentId: string): string {
+  return attachmentsApi.previewUrl(attachmentId)
+}
+
+function openPreview(attachment: AttachmentView): void {
+  if (!canPreview(attachment)) return
+  previewAttachment.value = attachment
+}
 
 const acceptAttr = () =>
   props.allowedExtensions.length ? props.allowedExtensions.join(',') : undefined
@@ -314,6 +339,14 @@ onMounted(() => {
             <td class="ps-nowrap">{{ formatDateTime(attachment.created_at) }}</td>
             <td class="ps-nowrap">
               <div class="ps-actions">
+                <button
+                  v-if="canPreview(attachment)"
+                  type="button"
+                  class="ps-link"
+                  @click="openPreview(attachment)"
+                >
+                  预览
+                </button>
                 <a
                   v-if="attachment.kind === 'file'"
                   class="ps-link"
@@ -349,5 +382,64 @@ onMounted(() => {
         </tbody>
       </table>
     </div>
+
+    <NModal
+      v-model:show="previewOpen"
+      preset="card"
+      :title="previewAttachment ? `附件预览 · ${previewAttachment.title}` : '附件预览'"
+      :style="{ width: 'min(1080px, calc(100vw - 24px))' }"
+      :content-style="{ padding: '12px' }"
+    >
+      <template v-if="previewAttachment">
+        <div class="ps-row" style="margin-bottom: 10px">
+          <span class="ps-muted ps-mono">{{ previewAttachment.filename }}</span>
+          <span class="ps-muted">
+            {{ previewAttachment.mime }} · {{ formatFileSize(previewAttachment.size_bytes) }}
+          </span>
+          <a
+            class="ps-link"
+            style="margin-left: auto"
+            :href="downloadUrl(previewAttachment.id)"
+          >
+            下载原文件
+          </a>
+        </div>
+        <div
+          v-if="previewIsImage"
+          style="
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: var(--ps-surface-muted);
+            border: 1px solid var(--ps-border);
+            border-radius: 8px;
+            padding: 8px;
+            max-height: 74vh;
+            overflow: auto;
+          "
+        >
+          <img
+            :src="previewUrl(previewAttachment.id)"
+            :alt="previewAttachment.title"
+            style="max-width: 100%; max-height: 70vh; height: auto; display: block"
+          />
+        </div>
+        <iframe
+          v-else
+          :src="previewUrl(previewAttachment.id)"
+          :title="`PDF 预览 · ${previewAttachment.title}`"
+          style="
+            width: 100%;
+            height: 74vh;
+            border: 1px solid var(--ps-border);
+            border-radius: 8px;
+            background: var(--ps-surface-muted);
+          "
+        />
+        <div class="ps-muted" style="margin-top: 8px">
+          仅可预览服务端识别为图片或 PDF 的文件；外部链接不会在站内预览。若浏览器不支持内嵌 PDF，请下载后查看。
+        </div>
+      </template>
+    </NModal>
   </div>
 </template>

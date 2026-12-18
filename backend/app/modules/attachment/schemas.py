@@ -16,6 +16,7 @@ class AttachmentView(BaseModel):
     size_bytes: int | None
     sha256: str | None
     state: str
+    previewable: bool
     doc_type: str | None
     note: str | None
     created_by: str

@@ -84,6 +84,37 @@ class SupplierPartView(BaseModel):
     updated_at: datetime
 
 
+class AlternativePartCreate(BaseModel):
+    alternative_part_id: str = Field(min_length=1, max_length=36)
+    note: str | None = Field(default=None, max_length=2000)
+
+
+class AlternativePartUpdate(BaseModel):
+    note: str | None = Field(default=None, max_length=2000)
+
+
+class AlternativePartTargetView(BaseModel):
+    id: str
+    internal_code: str
+    name: str
+    manufacturer_name: str | None
+    mpn: str | None
+    package: str | None
+    base_unit: str
+    quantity_scale: int
+    status: PartStatus
+
+
+class AlternativePartView(BaseModel):
+    id: str
+    part_id: str
+    alternative_part_id: str
+    alternative: AlternativePartTargetView
+    note: str | None
+    created_at: datetime
+    updated_at: datetime
+
+
 class PartCreate(BaseModel):
     internal_code: str | None = Field(default=None, max_length=64)
     name: str = Field(min_length=1, max_length=200)
@@ -168,9 +199,50 @@ class PartRead(BaseModel):
     tags: list[str]
     available_stock: str
     physical_stock: str
+    in_transit: str
     stock_status: str
     created_at: datetime
     updated_at: datetime
+
+
+class PartProjectReferenceView(BaseModel):
+    project_id: str
+    project_code: str
+    project_name: str
+    bom_id: str
+    bom_code: str
+    bom_name: str
+    bom_version_id: str
+    version: str
+    state: str
+    bom_item_id: str
+    designators: str | None
+    quantity: str
+    quantity_scale: int
+    unit: str
+    sort_order: int
+
+
+class PartPurchaseHistoryView(BaseModel):
+    order_id: str
+    order_no: str | None
+    supplier_id: str
+    supplier_name: str
+    order_state: str
+    ordered_at: datetime | None
+    closed_at: datetime | None
+    cancelled_at: datetime | None
+    item_id: str
+    supplier_part_id: str | None
+    supplier_sku: str | None
+    url: str | None
+    qty_ordered: str
+    qty_received: str
+    qty_cancelled: str
+    qty_pending: str
+    unit: str
+    quantity_scale: int
+    created_at: datetime
 
 
 class PartDetail(PartRead):
@@ -178,6 +250,8 @@ class PartDetail(PartRead):
     parameters: list[PartParameterValueView]
     supplier_parts: list[SupplierPartView]
     duplicate_candidates: list[DuplicateCandidateView]
+    project_references: list[PartProjectReferenceView]
+    purchase_history: list[PartPurchaseHistoryView]
 
 
 class BulkEditTarget(BaseModel):

@@ -23,6 +23,7 @@ from app.modules.inventory.models import (
     StockMovement,
 )
 from app.modules.material.models import (
+    AlternativePart,
     Manufacturer,
     Part,
     Supplier,
@@ -30,12 +31,25 @@ from app.modules.material.models import (
     Tag,
     part_tags,
 )
+from app.modules.project.models import Bom, BomItem, BomVersion, Project
+from app.modules.purchase.models import (
+    PurchaseAllocation,
+    PurchaseItem,
+    PurchaseOrder,
+    PurchaseRequest,
+    Receipt,
+    ReceiptItem,
+)
 from app.modules.system.models import AppSetting, CodeSequence, IdempotencyKey
 
 __all__ = [
     "AppSetting",
+    "AlternativePart",
     "Attachment",
     "AuditLog",
+    "Bom",
+    "BomItem",
+    "BomVersion",
     "Category",
     "CodeSequence",
     "ImportJob",
@@ -47,6 +61,13 @@ __all__ = [
     "ParameterValue",
     "Part",
     "PartAttachment",
+    "Project",
+    "PurchaseAllocation",
+    "PurchaseItem",
+    "PurchaseOrder",
+    "PurchaseRequest",
+    "Receipt",
+    "ReceiptItem",
     "Role",
     "StockItem",
     "StockLot",

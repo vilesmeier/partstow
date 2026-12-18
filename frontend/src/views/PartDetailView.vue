@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { NAlert, NButton, NTag, useDialog, useMessage } from 'naive-ui'
+import { NAlert, NButton, NPagination, NTag, useDialog, useMessage } from 'naive-ui'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 
-import { partsApi } from '@/api/endpoints'
-import type { PartDetail, PartParameterValueView } from '@/api/types'
+import { inventoryApi, partsApi } from '@/api/endpoints'
+import type { MovementView, PartDetail, PartParameterValueView } from '@/api/types'
 import ErrorAlert from '@/components/ErrorAlert.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import StatusTag from '@/components/StatusTag.vue'
+import AlternativePartsPanel from '@/components/part/AlternativePartsPanel.vue'
 import AttachmentPanel from '@/components/part/AttachmentPanel.vue'
 import SupplierPartsPanel from '@/components/part/SupplierPartsPanel.vue'
 import { useAuthStore } from '@/stores/auth'
@@ -32,6 +33,13 @@ const error = ref<unknown>(null)
 const actionError = ref<unknown>(null)
 const canEdit = computed(() => auth.hasPermission('material.edit'))
 
+const issueMovements = ref<MovementView[]>([])
+const issueTotal = ref(0)
+const issuePage = ref(1)
+const issuePageSize = 5
+const issueLoading = ref(false)
+const issueError = ref<unknown>(null)
+
 function parameterValue(param: PartParameterValueView): string {
   if (param.value === null || param.value === undefined) return '未设置'
   if (param.data_type === 'boolean') return param.value ? '是' : '否'
@@ -53,6 +61,33 @@ async function load(): Promise<void> {
   } finally {
     loading.value = false
   }
+}
+
+async function loadIssueHistory(nextPage = issuePage.value): Promise<void> {
+  issueLoading.value = true
+  issueError.value = null
+  try {
+    const result = await inventoryApi.listMovements({
+      part_id: partId.value,
+      type: 'issue',
+      page: nextPage,
+      page_size: issuePageSize,
+      sort: '-occurred_at',
+    })
+    issueMovements.value = result.items
+    issueTotal.value = result.total
+    issuePage.value = result.page
+  } catch (err) {
+    issueError.value = err
+    issueMovements.value = []
+    issueTotal.value = 0
+  } finally {
+    issueLoading.value = false
+  }
+}
+
+function onIssuePage(next: number): void {
+  void loadIssueHistory(next)
 }
 
 function confirmArchive(): void {
@@ -104,11 +139,13 @@ function confirmDelete(): void {
 
 watch(partId, () => {
   void load()
+  void loadIssueHistory(1)
 })
 
 onMounted(() => {
   void meta.ensureLoaded()
   void load()
+  void loadIssueHistory(1)
 })
 </script>
 
@@ -209,6 +246,8 @@ onMounted(() => {
           <dd>{{ formatQuantity(part.available_stock, part.base_unit) }}</dd>
           <dt>实物库存（含隔离）</dt>
           <dd>{{ formatQuantity(part.physical_stock, part.base_unit) }}</dd>
+          <dt>在途数量（已下单未收）</dt>
+          <dd>{{ formatQuantity(part.in_transit, part.base_unit) }}</dd>
           <dt>库存状态</dt>
           <dd><StatusTag kind="stock" :value="part.stock_status" /></dd>
           <dt>标签</dt>
@@ -266,6 +305,210 @@ onMounted(() => {
         </div>
         <div v-else class="ps-empty">该分类及其上级分类未定义参数模板</div>
       </div>
+
+      <div class="ps-card">
+        <div class="ps-section-title">
+          <span>项目与 BOM 引用</span>
+          <span class="ps-muted">{{ part.project_references.length }} 条</span>
+        </div>
+        <div v-if="part.project_references.length" class="ps-table-wrap">
+          <table class="ps-table">
+            <thead>
+              <tr>
+                <th>项目</th>
+                <th>BOM / 版本</th>
+                <th>版本状态</th>
+                <th>位号</th>
+                <th class="ps-num">单板数量</th>
+                <th class="ps-num">排序</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="ref in part.project_references" :key="`${ref.bom_version_id}-${ref.bom_item_id}`">
+                <td>
+                  <RouterLink
+                    class="ps-link ps-mono"
+                    :to="{ name: 'project-detail', params: { id: ref.project_id } }"
+                  >
+                    {{ ref.project_code }}
+                  </RouterLink>
+                  <div class="ps-muted">{{ ref.project_name }}</div>
+                </td>
+                <td>
+                  <RouterLink
+                    class="ps-link"
+                    :to="{
+                      name: 'bom-detail',
+                      params: { id: ref.bom_id },
+                      query: { version: ref.bom_version_id },
+                    }"
+                  >
+                    {{ ref.bom_code }} · {{ ref.bom_name }} / {{ ref.version }}
+                  </RouterLink>
+                </td>
+                <td><StatusTag kind="bomVersion" :value="ref.state" /></td>
+                <td class="ps-wrap">{{ ref.designators || '—' }}</td>
+                <td class="ps-num">{{ formatQuantity(ref.quantity, ref.unit) }}</td>
+                <td class="ps-num">{{ ref.sort_order }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div v-else class="ps-empty">该物料尚未被任何 BOM 引用</div>
+      </div>
+
+      <div class="ps-card">
+        <div class="ps-section-title">
+          <span>采购历史</span>
+          <RouterLink
+            class="ps-link"
+            :to="{ name: 'purchase', query: { tab: 'orders', part_id: part.id } }"
+          >
+            查看该物料的采购订单
+          </RouterLink>
+        </div>
+        <div v-if="part.purchase_history.length" class="ps-table-wrap">
+          <table class="ps-table">
+            <thead>
+              <tr>
+                <th>订单</th>
+                <th>供应商 / 渠道</th>
+                <th>订单状态</th>
+                <th class="ps-num">订购</th>
+                <th class="ps-num">已收</th>
+                <th class="ps-num">取消</th>
+                <th class="ps-num">待收</th>
+                <th>日期</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="row in part.purchase_history" :key="row.item_id">
+                <td>
+                  <RouterLink
+                    class="ps-link ps-mono"
+                    :to="{ name: 'purchase-order-detail', params: { id: row.order_id } }"
+                  >
+                    {{ row.order_no || row.order_id.slice(0, 8) }}
+                  </RouterLink>
+                  <div class="ps-muted">创建 {{ formatDateTime(row.created_at) }}</div>
+                </td>
+                <td class="ps-wrap">
+                  {{ row.supplier_name }}
+                  <div class="ps-muted ps-mono">{{ row.supplier_sku ?? '无渠道 SKU' }}</div>
+                </td>
+                <td><StatusTag kind="orderState" :value="row.order_state" /></td>
+                <td class="ps-num">{{ formatQuantity(row.qty_ordered, row.unit) }}</td>
+                <td class="ps-num">{{ formatQuantity(row.qty_received, row.unit) }}</td>
+                <td class="ps-num">{{ formatQuantity(row.qty_cancelled, row.unit) }}</td>
+                <td class="ps-num">{{ formatQuantity(row.qty_pending, row.unit) }}</td>
+                <td class="ps-nowrap ps-muted">
+                  <div>下单 {{ formatDateTime(row.ordered_at) }}</div>
+                  <div v-if="row.closed_at">关闭 {{ formatDateTime(row.closed_at) }}</div>
+                  <div v-if="row.cancelled_at">取消 {{ formatDateTime(row.cancelled_at) }}</div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div v-else class="ps-empty">暂无采购历史</div>
+      </div>
+
+      <div class="ps-card">
+        <div class="ps-section-title">
+          <span>出库记录</span>
+          <RouterLink
+            class="ps-link"
+            :to="{ name: 'inventory', query: { tab: 'movements', part_id: part.id } }"
+          >
+            查看全部流水（共 {{ issueTotal }} 条）
+          </RouterLink>
+        </div>
+        <div class="ps-hint-box" style="margin-bottom: 10px">
+          仅列出该物料的出库流水（含关联项目的领用出库）；冲销、移库与入库流水请前往库存流水查看。
+        </div>
+        <ErrorAlert :error="issueError" title="出库记录加载失败" />
+        <div v-if="issueError" class="ps-actions" style="margin-top: 8px">
+          <NButton size="small" @click="loadIssueHistory(issuePage)">重试</NButton>
+        </div>
+        <div v-if="issueMovements.length" class="ps-table-wrap" style="margin-top: 8px">
+          <table class="ps-table">
+            <thead>
+              <tr>
+                <th>时间</th>
+                <th class="ps-num">出库数量</th>
+                <th>批次 / 库位</th>
+                <th>项目 / BOM</th>
+                <th>原因</th>
+                <th>操作者</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="movement in issueMovements" :key="movement.id">
+                <td class="ps-nowrap">{{ formatDateTime(movement.occurred_at) }}</td>
+                <td class="ps-num">
+                  {{ formatQuantity(movement.delta_qty, movement.base_unit) }}
+                  <div class="ps-muted">
+                    {{ formatQuantity(movement.before_qty, movement.base_unit) }} →
+                    {{ formatQuantity(movement.after_qty, movement.base_unit) }}
+                  </div>
+                </td>
+                <td class="ps-wrap">
+                  <div class="ps-mono">{{ movement.lot_code }}</div>
+                  <div>
+                    {{ movement.location_code }} {{ movement.location_name }}
+                    <StatusTag
+                      v-if="movement.location_availability === 'quarantine'"
+                      kind="availability"
+                      value="quarantine"
+                    />
+                  </div>
+                </td>
+                <td class="ps-wrap">
+                  <template v-if="movement.project_id">
+                    <RouterLink
+                      class="ps-link ps-mono"
+                      :to="{ name: 'project-detail', params: { id: movement.project_id } }"
+                    >
+                      {{ movement.project_code }}
+                    </RouterLink>
+                    <div class="ps-muted">{{ movement.project_name }}</div>
+                    <RouterLink
+                      v-if="movement.bom_id"
+                      class="ps-link"
+                      :to="{
+                        name: 'bom-detail',
+                        params: { id: movement.bom_id },
+                        query: movement.bom_version_id
+                          ? { version: movement.bom_version_id }
+                          : {},
+                      }"
+                    >
+                      {{ movement.bom_code }} {{ movement.bom_name }} /
+                      {{ movement.bom_version }}
+                    </RouterLink>
+                  </template>
+                  <span v-else class="ps-muted">未关联项目</span>
+                </td>
+                <td class="ps-wrap">{{ movement.reason || '—' }}</td>
+                <td>{{ movement.actor_username ?? '系统' }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div v-else class="ps-empty">
+          {{ issueLoading ? '加载中…' : issueError ? '加载失败' : '暂无出库记录' }}
+        </div>
+        <div v-if="issueTotal > issuePageSize" class="ps-pagination">
+          <NPagination
+            :page="issuePage"
+            :page-size="issuePageSize"
+            :item-count="issueTotal"
+            @update:page="onIssuePage"
+          />
+        </div>
+      </div>
+
+      <AlternativePartsPanel :part-id="part.id" :can-edit="canEdit" />
 
       <SupplierPartsPanel
         :part-id="part.id"

@@ -44,7 +44,24 @@ def verify_migrated_database(database_url: str) -> None:
     engine = create_engine(database_url)
     try:
         tables = set(inspect(engine).get_table_names())
-        assert {"roles", "users", "parts", "stock_items", "idempotency_keys"} <= tables
+        assert {
+            "roles",
+            "users",
+            "parts",
+            "stock_items",
+            "idempotency_keys",
+            "projects",
+            "boms",
+            "bom_versions",
+            "bom_items",
+            "alternative_parts",
+            "purchase_requests",
+            "purchase_orders",
+            "purchase_items",
+            "purchase_allocations",
+            "receipts",
+            "receipt_items",
+        } <= tables
         with engine.connect() as connection:
             roles = {row[0] for row in connection.execute(text("SELECT name FROM roles")).all()}
             assert roles == {"Admin", "Editor", "Operator", "Viewer"}
@@ -55,7 +72,7 @@ def verify_migrated_database(database_url: str) -> None:
             version = connection.execute(
                 text("SELECT version_num FROM alembic_version")
             ).scalar_one()
-            assert version == "372e7769954c"
+            assert version == "f93d81d608cb"
     finally:
         engine.dispose()
 

@@ -89,7 +89,7 @@ jobs:
         run: |
           cd frontend
           npx playwright install --with-deps chromium
-      - name: Start backend and run Playwright smoke
+      - name: Start backend and run Playwright E2E
         working-directory: frontend
         run: |
           cd ../backend

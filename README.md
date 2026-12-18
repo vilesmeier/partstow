@@ -6,9 +6,9 @@ A lightweight, self-hosted parts inventory, BOM, and procurement management syst
 
 PartStow 是面向电子硬件研发、电力电子、嵌入式系统及小型科研团队的轻量级、自托管物料管理系统。目标是把技术参数、物料库存、项目 BOM、缺料分析、采购和收货入库联系起来，而不引入完整 ERP 的复杂性。
 
-> **当前状态：V0.1.0 Foundation 开发中。** 后端、数据库迁移、测试、前端、Docker/Compose 配置与运维 CLI 已实现；Docker 镜像构建尚未在当前环境实机验证，OIDC 已用真实 Authelia 4.39.28 独立 TLS 实例验证登录/退出/映射，Docker 与反向代理组合部署待验证。没有已发布镜像；本文不把开发成果表述为正式发布。范围与验收以 [PRD](docs/PRD.md)、[FEATURES](docs/FEATURES.md)、[ROADMAP](docs/ROADMAP.md) 为准。
+> **当前状态：V0.2.0 Workflow（P1）已在开发树实现，待完整验收。** 项目、版本化 BOM、缺料、采购需求/订单/分批收货、项目领用、替代料、附件安全预览、业务导出和对应 Vue 页面已落地。未创建 v0.2.0 tag、未推送、未发布镜像；Docker 镜像构建尚未在当前环境实机验证，OIDC 已用真实 Authelia 4.39.28 独立 TLS 实例验证登录/退出/映射，Docker 与反向代理组合部署待验证。本文不把开发成果表述为正式发布。范围与验收以 [PRD](docs/PRD.md)、[FEATURES](docs/FEATURES.md)、[ROADMAP](docs/ROADMAP.md) 与 [实现状态](docs/implementation-status.md) 为准。
 
-## V0.1.0 已实现能力
+## V0.1.0 基础能力
 
 - 本地管理员（无默认账号/密码）与 Argon2id 密码；服务端会话、CSRF、登录节流、账号禁用。
 - 原生 OIDC Authorization Code + PKCE（测试 IdP 自动化及真实 Authelia 4.39.28 登录/退出/映射验证）、显式 group→role 映射、禁用/撤销与会话管理。
@@ -27,14 +27,27 @@ PartStow 是面向电子硬件研发、电力电子、嵌入式系统及小型�
 - SQLite 与 PostgreSQL 双库迁移、集成、并发、权限、OIDC、备份恢复测试。
 - `partstow backup create|restore`（SQLite/PostgreSQL）与运维文档。
 
-### 尚未纳入 V0.1.0
+## V0.2.0 新增能力（开发树）
 
-- 项目/BOM/缺料分析、项目领用（V0.2.0）。
-- 采购需求、订单、分批收货、关闭未收部分（V0.2.0）。
-- 替代物料、附件安全预览、BOM/采购/缺料导出（V0.2.0）。
+- 项目档案、负责人、代码/EDA/资料链接、归档/恢复；项目下多个 BOM。
+- BOM 草稿/发布/归档、版本复制、行位号/原始字段/独立精度单位、发布快照和人工匹配；已发布版本只读。
+- BOM CSV/XLSX 导入（Altium/EDA 常见列名）、字段映射、内部编号及制造商+MPN 精确匹配、候选与未匹配保留、重复位号/数量校验。
+- 缺料分析：计划数量、单台聚合、正常可用量、在途、实时/预计缺料、库存位置、待处理行；不预留库存。
+- 缺料转采购需求：实时/预计口径、确认数量、来源与计算时点、重复来源保护；取消后可显式重新生成。
+- 采购需求手工/缺料/低库存来源、确认与取消；合并预览重新计算共享库存与在途并生成比例分配。
+- 采购订单草稿、确认、取消、关闭未收部分、带原因的数量调整；分行、渠道与供应；不记录价格、金额、币种和成本。
+- 分批收货：合格/隔离/拒收、多订单行/批次/库位/验收结果、超量拒绝、关闭后拒绝；库存联动、幂等键、并发保护和事务回滚；拒收不产生库存。
+- 库存出库可选关联项目和 BOM 版本；流水增加项目/BOM/收货关联与过滤；冲销复制关联并拒绝采购收货流水。
+- 物料定向替代关系与备注（不自动计入库存）；附件按实际字节识别图片/PDF 安全预览；采购历史、在途、待收和项目引用可在物料/仪表盘查看。
+- BOM、缺料、采购需求、采购订单 CSV/XLSX 导出（公式注入保护）；新增 `bom.write`/`purchase.write` 权限并保持 Operator/Viewer 对 BOM/采购只读。
+- 新增项目/BOM、采购需求/订单、收货、缺料分析和导入工作流页面与响应式交互；Docker/Compose 标签更新为 `partstow:0.2.0-dev`。
+
+### 尚未纳入当前开发树
+
 - 外部物料 API、API Token（V1.0.0）。
 - 库存预留、通知、国际化、主题、第三方深度集成（P3，待确认）。
 - 采购价格、金额、币种、成本；条码、二维码、扫码、标签打印；ERP/MRP/生产工单；原生移动 App。
+- 独立采购收货冲销/更正流程（通用库存冲销明确拒绝采购收货关联流水）。
 
 ## 技术架构
 
@@ -113,16 +126,17 @@ docker compose -f compose.postgres.yaml build
 docker compose -f compose.postgres.yaml up -d
 ```
 
-当前没有已发布镜像；`compose.yaml` 中的 `image` 是本地开发标签。完整配置、反代、升级、备份恢复与未验证项见 [部署方案](docs/deployment.md)、[配置参考](docs/configuration.md) 和 [备份恢复](docs/backup.md)。
+当前没有已发布镜像；`compose.yaml` 中的 `image` 是本地开发标签。仓库已配置 GitHub Release→GHCR 发布 workflow（需先在 GitHub Release 页面创建 `v*` Release），以及 Gitea→GitHub 镜像和 GitHub Pages 文档 workflow；设置方法与尚未执行的验证项见 [开发指南](docs/development.md) 和 [部署方案](docs/deployment.md)。完整配置、反代、升级、备份恢复与未验证项见 [部署方案](docs/deployment.md)、[配置参考](docs/configuration.md) 和 [备份恢复](docs/backup.md)。
 
 ## 文档索引
 
 - [文档总览](docs/index.md)
-- [V0.1.0 实现状态与验证记录](docs/implementation-status.md)
+- [V0.2.0 实现状态与验证记录](docs/implementation-status.md)（当前开发树）
+- [V0.1.0 实现状态（历史归档）](docs/implementation-status-v0.1.0.md)
 - [产品需求（PRD）](docs/PRD.md)
 - [功能清单](docs/FEATURES.md)
 - [版本路线图](docs/ROADMAP.md)
-- [系统架构](docs/ARCHITECTURE.md) 与 [ADR-0001](docs/decisions/ADR-0001.md)、[ADR-0002](docs/decisions/ADR-0002-v0.1.0-implementation.md)
+- [系统架构](docs/ARCHITECTURE.md) 与 [ADR-0001](docs/decisions/ADR-0001.md)、[ADR-0002](docs/decisions/ADR-0002-v0.1.0-implementation.md)、[ADR-0003](docs/decisions/ADR-0003-v0.2.0-workflow.md)
 - [REST API](docs/api.md)
 - [认证与安全](docs/security.md)
 - [开发指南](docs/development.md)

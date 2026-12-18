@@ -70,6 +70,11 @@ class PayloadTooLargeError(AppError):
         super().__init__("payload_too_large", message, status_code=413)
 
 
+class UnsupportedMediaTypeError(AppError):
+    def __init__(self, message: str = "This file type cannot be previewed inline") -> None:
+        super().__init__("preview_not_supported", message, status_code=415)
+
+
 class ServiceUnavailableError(AppError):
     def __init__(
         self, message: str = "Service unavailable", code: str = "service_unavailable"

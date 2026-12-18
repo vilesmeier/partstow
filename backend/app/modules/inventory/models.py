@@ -23,6 +23,7 @@ from app.core.types import UTCDateTime, utcnow
 if TYPE_CHECKING:
     from app.modules.auth.models import User
     from app.modules.material.models import Part
+    from app.modules.project.models import BomVersion, Project
 
 MOVEMENT_TYPES = (
     "receive",
@@ -123,6 +124,8 @@ class StockMovement(Base, UUIDPrimaryKeyMixin):
         Index("ix_stock_movements_group_id", "group_id"),
         Index("ix_stock_movements_actor_id", "actor_id"),
         Index("ix_stock_movements_reversal_of_id", "reversal_of_id"),
+        Index("ix_stock_movements_project_id", "project_id"),
+        Index("ix_stock_movements_receipt_item_id", "receipt_item_id"),
     )
 
     stock_item_id: Mapped[str] = mapped_column(
@@ -147,9 +150,20 @@ class StockMovement(Base, UUIDPrimaryKeyMixin):
         String(36), ForeignKey("import_jobs.id", ondelete="SET NULL")
     )
     import_row_number: Mapped[int | None] = mapped_column(Integer)
+    project_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("projects.id", ondelete="RESTRICT")
+    )
+    bom_version_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("bom_versions.id", ondelete="RESTRICT")
+    )
+    receipt_item_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("receipt_items.id", ondelete="RESTRICT")
+    )
 
     stock_item: Mapped[StockItem] = relationship(lazy="joined")
     actor: Mapped["User | None"] = relationship(lazy="joined")
+    project: Mapped["Project | None"] = relationship(lazy="joined")
+    bom_version: Mapped["BomVersion | None"] = relationship(lazy="joined")
 
     @property
     def part(self) -> "Part":

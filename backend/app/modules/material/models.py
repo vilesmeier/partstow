@@ -124,3 +124,31 @@ class SupplierPart(Base, UUIDPrimaryKeyMixin, TimestampMixin):
 
     part: Mapped[Part] = relationship(back_populates="supplier_parts")
     supplier: Mapped[Supplier] = relationship(lazy="joined")
+
+
+class AlternativePart(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    __tablename__ = "alternative_parts"
+    __table_args__ = (
+        UniqueConstraint(
+            "part_id",
+            "alternative_part_id",
+            name="uq_alternative_parts_pair",
+        ),
+        CheckConstraint(
+            "part_id <> alternative_part_id",
+            name="ck_alternative_parts_not_self",
+        ),
+        Index("ix_alternative_parts_part_id", "part_id"),
+        Index("ix_alternative_parts_alternative_part_id", "alternative_part_id"),
+    )
+
+    part_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("parts.id", ondelete="RESTRICT"), nullable=False
+    )
+    alternative_part_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("parts.id", ondelete="RESTRICT"), nullable=False
+    )
+    note: Mapped[str | None] = mapped_column(String(2000))
+
+    part: Mapped[Part] = relationship(foreign_keys=[part_id])
+    alternative: Mapped[Part] = relationship(foreign_keys=[alternative_part_id])

@@ -97,3 +97,23 @@ def download_attachment(
         media_type=mime,
         filename=filename,
     )
+
+
+@download_router.get("/{attachment_id}/preview")
+def preview_attachment(
+    attachment_id: str,
+    db: DatabaseDep,
+    settings: SettingsDep,
+) -> FileResponse:
+    path, filename, mime = AttachmentService(db, settings).preview_info(attachment_id)
+    return FileResponse(
+        path,
+        media_type=mime,
+        filename=filename,
+        content_disposition_type="inline",
+        headers={
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'",
+            "Cache-Control": "private, no-store",
+        },
+    )

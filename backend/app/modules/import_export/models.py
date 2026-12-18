@@ -13,7 +13,10 @@ from app.core.types import UTCDateTime
 class ImportJob(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     __tablename__ = "import_jobs"
     __table_args__ = (
-        CheckConstraint("type IN ('parts', 'opening_stock')", name="ck_import_jobs_type"),
+        CheckConstraint(
+            "type IN ('parts', 'opening_stock', 'bom')",
+            name="ck_import_jobs_type",
+        ),
         CheckConstraint(
             "status IN ('previewed', 'committed', 'failed')", name="ck_import_jobs_status"
         ),

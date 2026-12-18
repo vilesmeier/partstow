@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "partstow"
-version = "0.1.0.dev0"
+version = "0.2.0"
 description = "Lightweight self-hosted electronics parts, inventory, and BOM manager"
 requires-python = ">=3.12,<3.14"
 dependencies = [

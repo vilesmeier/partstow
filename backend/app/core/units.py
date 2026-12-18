@@ -108,6 +108,24 @@ def convert_decimal(value: Decimal, from_unit: str, to_unit: str, family: str) -
     return value * unit_family.factors[source] / unit_family.factors[target]
 
 
+def convert_inventory_decimal(value: Decimal, from_unit: str, to_unit: str) -> Decimal:
+    """Convert between inventory units when an explicit family contains both.
+
+    Identical normalized units need no family.  This deliberately does not infer
+    families for plain count units such as pieces or sets.
+    """
+    source = normalize_unit(from_unit)
+    target = normalize_unit(to_unit)
+    if not value.is_finite():
+        raise ValueError("Value must be a finite decimal")
+    if source == target:
+        return value
+    for family in UNIT_FAMILIES:
+        if source in family.factors and target in family.factors:
+            return value * family.factors[source] / family.factors[target]
+    raise ValueError(f"Units {from_unit!r} and {to_unit!r} are not convertible")
+
+
 def _coerce_decimal(value: str | int | Decimal) -> Decimal:
     if isinstance(value, bool) or isinstance(value, float):
         raise ValueError("Binary floating point is not accepted; provide a decimal string")

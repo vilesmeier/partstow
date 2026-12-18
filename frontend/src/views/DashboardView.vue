@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { NButton, NSpin, NTag } from 'naive-ui'
-import { RouterLink } from 'vue-router'
+import { RouterLink, useRouter } from 'vue-router'
 
 import { dashboardApi } from '@/api/endpoints'
 import type { DashboardView } from '@/api/types'
@@ -13,6 +13,7 @@ import { formatDateTime, formatQuantity, movementTypeLabel } from '@/utils/forma
 const data = ref<DashboardView | null>(null)
 const loading = ref(false)
 const error = ref<unknown>(null)
+const router = useRouter()
 
 async function load(): Promise<void> {
   loading.value = true
@@ -36,6 +37,8 @@ onMounted(load)
       subtitle="库存口径：可用量仅统计正常库位；实物总量包含隔离库位；不同计量单位分别统计，不相加。"
     >
       <template #extra>
+        <NButton size="small" @click="router.push({ name: 'projects' })">查看项目</NButton>
+        <NButton size="small" @click="router.push({ name: 'purchase' })">查看采购</NButton>
         <NButton size="small" :loading="loading" @click="load">刷新</NButton>
       </template>
     </PageHeader>
@@ -54,6 +57,45 @@ onMounted(load)
           <div class="ps-stat-value">{{ data.active_part_count }}</div>
           <div class="ps-stat-hint">
             <RouterLink class="ps-link" to="/parts">查看物料</RouterLink>
+          </div>
+        </div>
+        <div class="ps-stat">
+          <div class="ps-stat-label">进行中的项目</div>
+          <div class="ps-stat-value">{{ data.active_project_count }}</div>
+          <div class="ps-stat-hint">
+            <RouterLink class="ps-link" to="/projects">查看项目</RouterLink>
+          </div>
+        </div>
+        <div class="ps-stat">
+          <div class="ps-stat-label">待处理 BOM 明细</div>
+          <div class="ps-stat-value">{{ data.pending_bom_item_count }}</div>
+          <div class="ps-stat-hint">
+            未匹配、单位不兼容或精度无法表示的明细
+            <RouterLink class="ps-link" to="/projects">前往项目</RouterLink>
+          </div>
+        </div>
+        <div class="ps-stat">
+          <div class="ps-stat-label">待处理采购申请</div>
+          <div class="ps-stat-value">{{ data.open_purchase_request_count }}</div>
+          <div class="ps-stat-hint">
+            <RouterLink
+              class="ps-link"
+              :to="{ name: 'purchase', query: { tab: 'requests', state: 'open' } }"
+            >
+              查看采购申请
+            </RouterLink>
+          </div>
+        </div>
+        <div class="ps-stat">
+          <div class="ps-stat-label">待收货采购订单</div>
+          <div class="ps-stat-value">{{ data.awaiting_receipt_order_count }}</div>
+          <div class="ps-stat-hint">
+            <RouterLink
+              class="ps-link"
+              :to="{ name: 'purchase', query: { tab: 'orders' } }"
+            >
+              查看采购订单
+            </RouterLink>
           </div>
         </div>
         <div class="ps-stat">
@@ -79,39 +121,72 @@ onMounted(load)
         </div>
       </div>
 
-      <div class="ps-card" style="margin-top: 16px">
-        <div class="ps-section-title">
-          <span>按计量单位汇总库存</span>
-          <span class="ps-muted">不混加不同单位</span>
+      <div class="ps-two-col" style="margin-top: 16px">
+        <div class="ps-card" style="margin-top: 0">
+          <div class="ps-section-title">
+            <span>按计量单位汇总库存</span>
+            <span class="ps-muted">不混加不同单位</span>
+          </div>
+          <div v-if="data.stock_by_unit.length" class="ps-table-wrap">
+            <table class="ps-table">
+              <thead>
+                <tr>
+                  <th>计量单位</th>
+                  <th class="ps-num">可用量（正常库位）</th>
+                  <th class="ps-num">实物总量（含隔离）</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="row in data.stock_by_unit" :key="row.unit">
+                  <td class="ps-mono">{{ row.unit }}</td>
+                  <td class="ps-num">{{ formatQuantity(row.available, row.unit) }}</td>
+                  <td class="ps-num">{{ formatQuantity(row.physical, row.unit) }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div v-else class="ps-empty">暂无库存数据</div>
         </div>
-        <div v-if="data.stock_by_unit.length" class="ps-table-wrap">
-          <table class="ps-table">
-            <thead>
-              <tr>
-                <th>计量单位</th>
-                <th class="ps-num">可用量（正常库位）</th>
-                <th class="ps-num">实物总量（含隔离）</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="row in data.stock_by_unit" :key="row.unit">
-                <td class="ps-mono">{{ row.unit }}</td>
-                <td class="ps-num">{{ formatQuantity(row.available, row.unit) }}</td>
-                <td class="ps-num">{{ formatQuantity(row.physical, row.unit) }}</td>
-              </tr>
-            </tbody>
-          </table>
+        <div class="ps-card" style="margin-top: 0">
+          <div class="ps-section-title">
+            <span>按计量单位汇总在途数量</span>
+            <span class="ps-muted">已下单/部分收货未收数量</span>
+          </div>
+          <div v-if="data.in_transit_by_unit.length" class="ps-table-wrap">
+            <table class="ps-table">
+              <thead>
+                <tr>
+                  <th>计量单位</th>
+                  <th class="ps-num">在途数量</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="row in data.in_transit_by_unit" :key="row.unit">
+                  <td class="ps-mono">{{ row.unit }}</td>
+                  <td class="ps-num">{{ formatQuantity(row.quantity, row.unit) }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div v-else class="ps-empty">暂无在途数量</div>
         </div>
-        <div v-else class="ps-empty">暂无库存数据</div>
       </div>
 
       <div class="ps-two-col" style="margin-top: 16px">
         <div class="ps-card" style="margin-top: 0">
           <div class="ps-section-title">
             <span>低库存物料</span>
-            <RouterLink class="ps-link" :to="{ name: 'parts', query: { stock_status: 'low_stock' } }">
-              查看全部
-            </RouterLink>
+            <div class="ps-row">
+              <RouterLink
+                class="ps-link"
+                :to="{ name: 'purchase', query: { tab: 'requests', source_type: 'low_stock' } }"
+              >
+                低库存采购申请
+              </RouterLink>
+              <RouterLink class="ps-link" :to="{ name: 'parts', query: { stock_status: 'low_stock' } }">
+                查看全部
+              </RouterLink>
+            </div>
           </div>
           <div v-if="data.low_stock_items.length" class="ps-table-wrap">
             <table class="ps-table">
@@ -176,6 +251,50 @@ onMounted(load)
           </div>
           <div v-else class="ps-empty">暂无缺货物料</div>
         </div>
+      </div>
+
+      <div class="ps-card">
+        <div class="ps-section-title">
+          <span>待收货订单</span>
+          <RouterLink
+            class="ps-link"
+            :to="{ name: 'purchase', query: { tab: 'orders' } }"
+          >
+            查看全部采购订单
+          </RouterLink>
+        </div>
+        <div v-if="data.awaiting_receipt_orders.length" class="ps-table-wrap">
+          <table class="ps-table">
+            <thead>
+              <tr>
+                <th>订单号</th>
+                <th>供应商</th>
+                <th>状态</th>
+                <th class="ps-num">明细数</th>
+                <th>下单时间</th>
+                <th>备注</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="order in data.awaiting_receipt_orders" :key="order.id">
+                <td>
+                  <RouterLink
+                    class="ps-link ps-mono"
+                    :to="{ name: 'purchase-order-detail', params: { id: order.id } }"
+                  >
+                    {{ order.order_no || order.id.slice(0, 8) }}
+                  </RouterLink>
+                </td>
+                <td>{{ order.supplier_name }}</td>
+                <td><StatusTag kind="orderState" :value="order.state" /></td>
+                <td class="ps-num">{{ order.item_count }}</td>
+                <td class="ps-nowrap">{{ formatDateTime(order.ordered_at) }}</td>
+                <td class="ps-wrap">{{ order.notes || '—' }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div v-else class="ps-empty">暂无待收货订单</div>
       </div>
 
       <div class="ps-card">

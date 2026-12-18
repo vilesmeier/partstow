@@ -82,6 +82,36 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '库存' },
       },
       {
+        path: 'projects',
+        name: 'projects',
+        component: () => import('@/views/ProjectsView.vue'),
+        meta: { title: '项目' },
+      },
+      {
+        path: 'projects/:id',
+        name: 'project-detail',
+        component: () => import('@/views/ProjectDetailView.vue'),
+        meta: { title: '项目详情' },
+      },
+      {
+        path: 'boms/:id',
+        name: 'bom-detail',
+        component: () => import('@/views/BomDetailView.vue'),
+        meta: { title: 'BOM' },
+      },
+      {
+        path: 'purchase',
+        name: 'purchase',
+        component: () => import('@/views/PurchaseView.vue'),
+        meta: { title: '采购' },
+      },
+      {
+        path: 'purchase/orders/:id',
+        name: 'purchase-order-detail',
+        component: () => import('@/views/PurchaseOrderDetailView.vue'),
+        meta: { title: '采购订单' },
+      },
+      {
         path: 'imports',
         name: 'imports',
         component: () => import('@/views/ImportsView.vue'),

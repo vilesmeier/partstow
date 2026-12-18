@@ -4,9 +4,20 @@ import { API_PREFIX, buildUrl, request, type QueryValue } from './client'
 import type {
   AdjustRequest,
   AdjustResponse,
+  AlternativePartCreate,
+  AlternativePartUpdate,
+  AlternativePartView,
   AttachmentView,
   AuditLogView,
   AuthMe,
+  BomCreate,
+  BomItemCreate,
+  BomItemUpdate,
+  BomItemView,
+  BomUpdate,
+  BomVersionCreate,
+  BomVersionDetail,
+  BomView,
   BulkEditCommitResult,
   BulkEditPreview,
   BulkEditRequest,
@@ -22,6 +33,8 @@ import type {
   ImportType,
   IssueRequest,
   IssueResponse,
+  LowStockGenerateRequest,
+  LowStockGenerationResult,
   LocationCreate,
   LocationUpdate,
   LocationView,
@@ -42,12 +55,35 @@ import type {
   PartRead,
   PartUpdate,
   PasswordChange,
+  ProjectCreate,
+  ProjectDetail,
+  ProjectOwnerOptionView,
+  ProjectUpdate,
+  ProjectView,
   PublicMeta,
+  PurchaseMergePreview,
+  PurchaseMergeRequest,
+  PurchaseOrderAdjust,
+  PurchaseOrderConfirm,
+  PurchaseOrderCreate,
+  PurchaseOrderDetail,
+  PurchaseOrderDraftUpdate,
+  PurchaseOrderFromRequestsCreate,
+  PurchaseOrderSummary,
+  PurchaseReceiptCreate,
+  PurchaseReceiptResult,
+  PurchaseRequestCreate,
+  PurchaseRequestDetail,
+  PurchaseRequestUpdate,
+  PurchaseRequestView,
   ReceiveRequest,
   ReceiveResponse,
   ReverseRequest,
   ReverseResponse,
   SettingsUpdate,
+  ShortageConversionRequest,
+  ShortageConversionResult,
+  ShortageView,
   StockItemView,
   SupplierCreate,
   SupplierPartCreate,
@@ -151,6 +187,20 @@ export const partsApi = {
     }),
   deleteSupplierPart: (partId: string, supplierPartId: string) =>
     request<void>(`/parts/${partId}/supplier-parts/${supplierPartId}`, { method: 'DELETE' }),
+  alternatives: (partId: string) =>
+    request<AlternativePartView[]>(`/parts/${partId}/alternatives`),
+  addAlternative: (partId: string, payload: AlternativePartCreate) =>
+    request<AlternativePartView>(`/parts/${partId}/alternatives`, {
+      method: 'POST',
+      json: payload,
+    }),
+  updateAlternative: (partId: string, alternativeId: string, payload: AlternativePartUpdate) =>
+    request<AlternativePartView>(`/parts/${partId}/alternatives/${alternativeId}`, {
+      method: 'PATCH',
+      json: payload,
+    }),
+  deleteAlternative: (partId: string, alternativeId: string) =>
+    request<void>(`/parts/${partId}/alternatives/${alternativeId}`, { method: 'DELETE' }),
   bulkPreview: (payload: BulkEditRequest) =>
     request<BulkEditPreview>('/parts/bulk-edit/preview', { method: 'POST', json: payload }),
   bulkCommit: (payload: BulkEditRequest) =>
@@ -296,6 +346,8 @@ export const inventoryApi = {
     actor_id?: string
     type?: string
     group_id?: string
+    project_id?: string
+    bom_version_id?: string
     date_from?: string
     date_to?: string
     sort?: string
@@ -310,6 +362,8 @@ export const inventoryApi = {
         actor_id: params.actor_id,
         type: params.type,
         group_id: params.group_id,
+        project_id: params.project_id,
+        bom_version_id: params.bom_version_id,
         date_from: params.date_from,
         date_to: params.date_to,
         sort: params.sort,
@@ -355,6 +409,7 @@ export const attachmentsApi = {
   remove: (partId: string, attachmentId: string) =>
     request<void>(`/parts/${partId}/attachments/${attachmentId}`, { method: 'DELETE' }),
   downloadUrl: (attachmentId: string) => `${API_PREFIX}/attachments/${attachmentId}/download`,
+  previewUrl: (attachmentId: string) => `${API_PREFIX}/attachments/${attachmentId}/preview`,
 }
 
 // ---------------------------------------------------------------- imports & exports
@@ -392,8 +447,205 @@ export const importsApi = {
   get: (jobId: string) => request<ImportJobView>(`/imports/${jobId}`),
 }
 
-export function exportUrl(resource: 'parts' | 'stock' | 'movements', params: Record<string, QueryValue>): string {
+export function exportUrl(
+  resource:
+    | 'parts'
+    | 'stock'
+    | 'movements'
+    | 'bom'
+    | 'shortage'
+    | 'purchase-requests'
+    | 'purchase-orders',
+  params: Record<string, QueryValue>,
+): string {
   return buildUrl(`/exports/${resource}`, params)
+}
+
+// ---------------------------------------------------------------- projects & BOMs
+export const projectsApi = {
+  list: (params: {
+    page?: number
+    page_size?: number
+    q?: string
+    status?: string
+    owner_id?: string
+    sort?: string
+  } = {}) =>
+    request<Page<ProjectView>>('/projects', {
+      query: q({
+        page: params.page,
+        page_size: params.page_size,
+        q: params.q,
+        status: params.status,
+        owner_id: params.owner_id,
+        sort: params.sort,
+      }),
+    }),
+  get: (projectId: string) => request<ProjectDetail>(`/projects/${projectId}`),
+  create: (payload: ProjectCreate) =>
+    request<ProjectDetail>('/projects', { method: 'POST', json: payload }),
+  update: (projectId: string, payload: ProjectUpdate) =>
+    request<ProjectDetail>(`/projects/${projectId}`, { method: 'PATCH', json: payload }),
+  archive: (projectId: string) =>
+    request<ProjectDetail>(`/projects/${projectId}/archive`, { method: 'POST' }),
+  unarchive: (projectId: string) =>
+    request<ProjectDetail>(`/projects/${projectId}/unarchive`, { method: 'POST' }),
+  ownerOptions: () => request<ProjectOwnerOptionView[]>('/projects/owner-options'),
+  listBoms: (projectId: string) => request<BomView[]>(`/projects/${projectId}/boms`),
+  createBom: (projectId: string, payload: BomCreate) =>
+    request<BomView>(`/projects/${projectId}/boms`, { method: 'POST', json: payload }),
+}
+
+export const bomsApi = {
+  get: (bomId: string) => request<BomView>(`/boms/${bomId}`),
+  update: (bomId: string, payload: BomUpdate) =>
+    request<BomView>(`/boms/${bomId}`, { method: 'PATCH', json: payload }),
+  createVersion: (bomId: string, payload: BomVersionCreate) =>
+    request<BomVersionDetail>(`/boms/${bomId}/versions`, { method: 'POST', json: payload }),
+}
+
+export const bomVersionsApi = {
+  get: (versionId: string) => request<BomVersionDetail>(`/bom-versions/${versionId}`),
+  shortage: (versionId: string, plannedQuantity: number) =>
+    request<ShortageView>(`/bom-versions/${versionId}/shortage`, {
+      query: q({ planned_quantity: plannedQuantity }),
+    }),
+  createItem: (versionId: string, payload: BomItemCreate) =>
+    request<BomItemView>(`/bom-versions/${versionId}/items`, {
+      method: 'POST',
+      json: payload,
+    }),
+  updateItem: (versionId: string, itemId: string, payload: BomItemUpdate) =>
+    request<BomItemView>(`/bom-versions/${versionId}/items/${itemId}`, {
+      method: 'PATCH',
+      json: payload,
+    }),
+  deleteItem: (versionId: string, itemId: string) =>
+    request<void>(`/bom-versions/${versionId}/items/${itemId}`, { method: 'DELETE' }),
+  release: (versionId: string) =>
+    request<BomVersionDetail>(`/bom-versions/${versionId}/release`, { method: 'POST' }),
+  archive: (versionId: string) =>
+    request<BomVersionDetail>(`/bom-versions/${versionId}/archive`, { method: 'POST' }),
+  convertToPurchaseRequests: (versionId: string, payload: ShortageConversionRequest) =>
+    request<ShortageConversionResult>(`/bom-versions/${versionId}/purchase-requests`, {
+      method: 'POST',
+      json: payload,
+    }),
+}
+
+// ---------------------------------------------------------------- purchase
+export const purchaseRequestsApi = {
+  list: (params: {
+    page?: number
+    page_size?: number
+    q?: string
+    state?: string
+    source_type?: string
+    project_id?: string
+    bom_version_id?: string
+    part_id?: string
+    sort?: string
+  } = {}) =>
+    request<Page<PurchaseRequestView>>('/purchase-requests', {
+      query: q({
+        page: params.page,
+        page_size: params.page_size,
+        q: params.q,
+        state: params.state,
+        source_type: params.source_type,
+        project_id: params.project_id,
+        bom_version_id: params.bom_version_id,
+        part_id: params.part_id,
+        sort: params.sort,
+      }),
+    }),
+  get: (requestId: string) =>
+    request<PurchaseRequestDetail>(`/purchase-requests/${requestId}`),
+  create: (payload: PurchaseRequestCreate) =>
+    request<PurchaseRequestDetail>('/purchase-requests', { method: 'POST', json: payload }),
+  update: (requestId: string, payload: PurchaseRequestUpdate) =>
+    request<PurchaseRequestDetail>(`/purchase-requests/${requestId}`, {
+      method: 'PATCH',
+      json: payload,
+    }),
+  confirm: (requestId: string) =>
+    request<PurchaseRequestDetail>(`/purchase-requests/${requestId}/confirm`, {
+      method: 'POST',
+    }),
+  cancel: (requestId: string) =>
+    request<PurchaseRequestDetail>(`/purchase-requests/${requestId}/cancel`, {
+      method: 'POST',
+    }),
+  fromLowStock: (payload: LowStockGenerateRequest) =>
+    request<LowStockGenerationResult>('/purchase-requests/from-low-stock', {
+      method: 'POST',
+      json: payload,
+    }),
+  mergePreview: (payload: PurchaseMergeRequest) =>
+    request<PurchaseMergePreview>('/purchase-requests/merge-preview', {
+      method: 'POST',
+      json: payload,
+    }),
+}
+
+export const purchaseOrdersApi = {
+  list: (params: {
+    page?: number
+    page_size?: number
+    q?: string
+    state?: string
+    supplier_id?: string
+    part_id?: string
+    ordered_from?: string
+    ordered_to?: string
+    sort?: string
+  } = {}) =>
+    request<Page<PurchaseOrderSummary>>('/purchase-orders', {
+      query: q({
+        page: params.page,
+        page_size: params.page_size,
+        q: params.q,
+        state: params.state,
+        supplier_id: params.supplier_id,
+        part_id: params.part_id,
+        ordered_from: params.ordered_from,
+        ordered_to: params.ordered_to,
+        sort: params.sort,
+      }),
+    }),
+  get: (orderId: string) => request<PurchaseOrderDetail>(`/purchase-orders/${orderId}`),
+  create: (payload: PurchaseOrderCreate) =>
+    request<PurchaseOrderDetail>('/purchase-orders', { method: 'POST', json: payload }),
+  createFromRequests: (payload: PurchaseOrderFromRequestsCreate) =>
+    request<PurchaseOrderDetail>('/purchase-orders/from-requests', {
+      method: 'POST',
+      json: payload,
+    }),
+  update: (orderId: string, payload: PurchaseOrderDraftUpdate) =>
+    request<PurchaseOrderDetail>(`/purchase-orders/${orderId}`, {
+      method: 'PATCH',
+      json: payload,
+    }),
+  confirm: (orderId: string, payload: PurchaseOrderConfirm = {}) =>
+    request<PurchaseOrderDetail>(`/purchase-orders/${orderId}/confirm`, {
+      method: 'POST',
+      json: payload,
+    }),
+  cancel: (orderId: string) =>
+    request<PurchaseOrderDetail>(`/purchase-orders/${orderId}/cancel`, { method: 'POST' }),
+  close: (orderId: string) =>
+    request<PurchaseOrderDetail>(`/purchase-orders/${orderId}/close`, { method: 'POST' }),
+  adjust: (orderId: string, payload: PurchaseOrderAdjust) =>
+    request<PurchaseOrderDetail>(`/purchase-orders/${orderId}/adjust`, {
+      method: 'POST',
+      json: payload,
+    }),
+  confirmReceipt: (orderId: string, payload: PurchaseReceiptCreate, idempotencyKey: string) =>
+    request<PurchaseReceiptResult>(`/purchase-orders/${orderId}/receipts`, {
+      method: 'POST',
+      json: payload,
+      idempotencyKey,
+    }),
 }
 
 // ---------------------------------------------------------------- system admin

@@ -10,10 +10,11 @@ import {
   NSelect,
   useMessage,
 } from 'naive-ui'
-import { RouterLink } from 'vue-router'
+import { RouterLink, useRoute } from 'vue-router'
 
-import { categoriesApi, importsApi } from '@/api/endpoints'
+import { bomVersionsApi, categoriesApi, importsApi, projectsApi } from '@/api/endpoints'
 import type {
+  BomView,
   ImportCommitResponse,
   ImportJobView,
   ImportMode,
@@ -22,13 +23,16 @@ import type {
   ImportPreviewResponse,
   ImportRowView,
   ImportType,
+  ProjectDetail,
+  ProjectView,
 } from '@/api/types'
 import ErrorAlert from '@/components/ErrorAlert.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useMetaStore } from '@/stores/meta'
-import { formatDateTime, importIssueLabel } from '@/utils/format'
+import { formatDateTime, formatQuantity, importIssueLabel } from '@/utils/format'
+import { parseBomImportRowData, type BomImportRowData } from '@/utils/workflow'
 
 interface MappingRow {
   source: string
@@ -77,6 +81,16 @@ const OPENING_STOCK_TARGET_FIELDS = [
   'note',
   'reason',
 ]
+const BOM_TARGET_FIELDS = [
+  'internal_code',
+  'mpn',
+  'manufacturer',
+  'name',
+  'package',
+  'designators',
+  'quantity',
+  'unit',
+]
 
 const FIELD_LABELS: Record<string, string> = {
   internal_code: '内部编号',
@@ -101,6 +115,8 @@ const FIELD_LABELS: Record<string, string> = {
   expiry_date: '有效期',
   note: '备注',
   reason: '原因',
+  designators: '位号',
+  unit: '计量单位',
 }
 
 const ROW_PAGE_SIZE = 50
@@ -108,19 +124,28 @@ const ROW_PAGE_SIZE = 50
 const auth = useAuthStore()
 const meta = useMetaStore()
 const message = useMessage()
+const route = useRoute()
 
 const canImportParts = computed(() => auth.hasPermission('material.edit'))
 const canImportStock = computed(() => auth.hasPermission('inventory.write'))
+const canImportBom = computed(() => auth.hasPermission('bom.write'))
 
 const importTypeOptions = computed(() => {
   const options: { label: string; value: ImportType }[] = []
   if (canImportParts.value) options.push({ label: '物料档案（parts）', value: 'parts' })
   if (canImportStock.value) options.push({ label: '期初库存（opening_stock）', value: 'opening_stock' })
+  if (canImportBom.value) options.push({ label: 'BOM 明细（bom）', value: 'bom' })
   return options
 })
 
 const importType = ref<ImportType>(
-  canImportParts.value ? 'parts' : canImportStock.value ? 'opening_stock' : 'parts',
+  canImportParts.value
+    ? 'parts'
+    : canImportStock.value
+      ? 'opening_stock'
+      : canImportBom.value
+        ? 'bom'
+        : 'parts',
 )
 const importMode = ref<ImportMode>('create')
 const matchField = ref<ImportMatchField>('internal_code')
@@ -166,6 +191,7 @@ const matchFieldOptions = [
 const jobsTypeOptions = [
   { label: '物料档案', value: 'parts' },
   { label: '期初库存', value: 'opening_stock' },
+  { label: 'BOM 明细', value: 'bom' },
 ]
 const jobsStatusOptions = [
   { label: '已预览', value: 'previewed' },
@@ -174,7 +200,53 @@ const jobsStatusOptions = [
 ]
 
 const targetFields = computed(() =>
-  importType.value === 'parts' ? PARTS_TARGET_FIELDS : OPENING_STOCK_TARGET_FIELDS,
+  importType.value === 'parts'
+    ? PARTS_TARGET_FIELDS
+    : importType.value === 'bom'
+      ? BOM_TARGET_FIELDS
+      : OPENING_STOCK_TARGET_FIELDS,
+)
+
+// BOM import target selectors: project -> BOM -> draft version
+const bomProjects = ref<ProjectView[]>([])
+const bomProjectsLoading = ref(false)
+const bomProjectsError = ref<unknown>(null)
+const bomProjectId = ref<string | null>(null)
+const bomProject = ref<ProjectDetail | null>(null)
+const bomProjectLoading = ref(false)
+const bomProjectError = ref<unknown>(null)
+const bomId = ref<string | null>(null)
+const bomVersionId = ref<string | null>(null)
+const bomPreselectError = ref<unknown>(null)
+let bomProjectSequence = 0
+
+const bomPreviewTarget = ref<{ projectId: string; bomId: string; versionId: string } | null>(null)
+
+const bomProjectOptions = computed(() =>
+  bomProjects.value.map((project) => ({
+    label: `${project.code} · ${project.name}`,
+    value: project.id,
+  })),
+)
+
+const bomBomOptions = computed(() =>
+  (bomProject.value?.boms ?? []).map((bom: BomView) => ({
+    label: `${bom.code} · ${bom.name}（${bom.versions.length} 个版本）`,
+    value: bom.id,
+  })),
+)
+
+const selectedBom = computed<BomView | null>(
+  () => bomProject.value?.boms.find((bom) => bom.id === bomId.value) ?? null,
+)
+
+const bomVersionOptions = computed(() =>
+  (selectedBom.value?.versions ?? [])
+    .filter((version) => version.state === 'draft')
+    .map((version) => ({
+      label: `${version.version}（草稿 · ${version.item_count} 项）`,
+      value: version.id,
+    })),
 )
 
 function fieldLabel(field: string): string {
@@ -240,7 +312,11 @@ const pagedRows = computed(() => {
 })
 
 const unavailableType = computed(
-  () => (importType.value === 'parts' ? !canImportParts.value : !canImportStock.value),
+  () => {
+    if (importType.value === 'parts') return !canImportParts.value
+    if (importType.value === 'opening_stock') return !canImportStock.value
+    return !canImportBom.value
+  },
 )
 
 function mappingFromRows(): Record<string, string> {
@@ -259,6 +335,7 @@ function buildOptions(useMapping: boolean): ImportOptions {
     update_fields:
       importType.value === 'parts' && importMode.value === 'update' ? [...updateFields.value] : [],
   }
+  if (importType.value === 'bom') options.bom_version_id = bomVersionId.value
   return options
 }
 
@@ -271,6 +348,7 @@ function invalidatePreview(): void {
   commitError.value = null
   onlyProblems.value = false
   rowPage.value = 1
+  bomPreviewTarget.value = null
 }
 
 function onFileChange(event: Event): void {
@@ -291,6 +369,20 @@ function applyPreview(response: ImportPreviewResponse): void {
   rowPage.value = 1
   commitResult.value = null
   commitError.value = null
+  if (
+    response.import_type === 'bom' &&
+    bomProjectId.value &&
+    bomId.value &&
+    bomVersionId.value
+  ) {
+    bomPreviewTarget.value = {
+      projectId: bomProjectId.value,
+      bomId: bomId.value,
+      versionId: bomVersionId.value,
+    }
+  } else {
+    bomPreviewTarget.value = null
+  }
 }
 
 function validateBeforePreview(useMapping: boolean): boolean {
@@ -300,6 +392,10 @@ function validateBeforePreview(useMapping: boolean): boolean {
   }
   if (unavailableType.value) {
     message.warning('当前账号没有该类型导入所需的权限')
+    return false
+  }
+  if (importType.value === 'bom' && !bomVersionId.value) {
+    message.warning('请选择目标 BOM 的草稿版本')
     return false
   }
   if (importType.value === 'parts' && importMode.value === 'update' && updateFields.value.length === 0) {
@@ -424,6 +520,9 @@ function jobPolicySummary(job: ImportJobView): string {
       parts.push(`更新字段：${policy.update_fields.join('、')}`)
     }
   }
+  if (policy.bom_version_id) {
+    parts.push(`目标 BOM 版本：${String(policy.bom_version_id).slice(0, 8)}…`)
+  }
   return parts.join('；')
 }
 
@@ -508,13 +607,98 @@ function partLink(refId: string | null): string | null {
   return refId
 }
 
+function bomRowData(row: ImportRowView): BomImportRowData | null {
+  return parseBomImportRowData(row.data)
+}
+
+function queryString(key: string): string | null {
+  const value = route.query[key]
+  return typeof value === 'string' && value.trim() !== '' ? value : null
+}
+
+async function loadBomProjects(): Promise<void> {
+  bomProjectsLoading.value = true
+  bomProjectsError.value = null
+  try {
+    const page = await projectsApi.list({
+      status: 'active',
+      page: 1,
+      page_size: 100,
+      sort: 'code',
+    })
+    bomProjects.value = page.items
+  } catch (err) {
+    bomProjects.value = []
+    bomProjectsError.value = err
+  } finally {
+    bomProjectsLoading.value = false
+  }
+}
+
+async function loadBomProjectDetail(projectId: string): Promise<void> {
+  const sequence = ++bomProjectSequence
+  bomProjectLoading.value = true
+  bomProjectError.value = null
+  try {
+    const detail = await projectsApi.get(projectId)
+    if (sequence !== bomProjectSequence || bomProjectId.value !== projectId) return
+    bomProject.value = detail
+  } catch (err) {
+    if (sequence !== bomProjectSequence || bomProjectId.value !== projectId) return
+    bomProject.value = null
+    bomProjectError.value = err
+  } finally {
+    if (sequence === bomProjectSequence) bomProjectLoading.value = false
+  }
+}
+
+function onBomProjectChange(value: string | null): void {
+  bomProjectId.value = value
+  bomId.value = null
+  bomVersionId.value = null
+  bomProject.value = null
+  bomProjectError.value = null
+  if (value) void loadBomProjectDetail(value)
+}
+
+function onBomChange(value: string | null): void {
+  bomId.value = value
+  bomVersionId.value = null
+}
+
+function onBomVersionChange(value: string | null): void {
+  bomVersionId.value = value
+}
+
+async function initializeFromQuery(): Promise<void> {
+  if (queryString('import_type') !== 'bom' || !canImportBom.value) return
+  importType.value = 'bom'
+  await loadBomProjects()
+  const versionId = queryString('bom_version_id')
+  if (!versionId) return
+  bomPreselectError.value = null
+  try {
+    const info = await bomVersionsApi.get(versionId)
+    bomProjectId.value = info.project_id
+    await loadBomProjectDetail(info.project_id)
+    bomId.value = info.bom_id
+    if (info.state === 'draft') {
+      bomVersionId.value = info.id
+    } else {
+      message.warning('链接指向的 BOM 版本不是草稿版本，BOM 导入只能选择草稿版本')
+    }
+  } catch (err) {
+    bomPreselectError.value = err
+  }
+}
+
 watch(
   () => [importType.value, importMode.value, matchField.value, updateFields.value.join(',')],
   () => {
-    if (importType.value === 'opening_stock') {
-      importMode.value = 'create'
-      matchField.value = 'internal_code'
-      updateFields.value = []
+    if (importType.value !== 'parts') {
+      if (importMode.value !== 'create') importMode.value = 'create'
+      if (matchField.value !== 'internal_code') matchField.value = 'internal_code'
+      if (updateFields.value.length > 0) updateFields.value = []
     }
     invalidatePreview()
   },
@@ -522,9 +706,22 @@ watch(
 
 watch(
   () => importType.value,
-  () => {
+  (type) => {
     file.value = null
     fileInputKey.value += 1
+    if (type === 'bom' && !bomProjects.value.length && !bomProjectsLoading.value) {
+      void loadBomProjects()
+    }
+  },
+)
+
+watch(
+  () => [bomProjectId.value, bomId.value, bomVersionId.value],
+  () => {
+    if (importType.value === 'bom') {
+      invalidatePreview()
+      bomPreselectError.value = null
+    }
   },
 )
 
@@ -535,6 +732,7 @@ watch(onlyProblems, () => {
 onMounted(() => {
   void meta.ensureLoaded()
   void loadJobs(1)
+  void initializeFromQuery()
   if (canImportParts.value) void loadParameterTargets()
 })
 
@@ -567,14 +765,22 @@ async function loadParameterTargets(): Promise<void> {
   <div>
     <PageHeader
       title="导入"
-      subtitle="上传 CSV / XLSX，先预览字段映射、有效/无效行与重复提示，再选择有效行提交。期初库存导入会生成正常入库流水。"
+      subtitle="上传 CSV / XLSX，先预览字段映射、有效/无效行与重复提示，再选择有效行提交。期初库存导入会生成正常入库流水；BOM 导入写入所选草稿版本，未匹配行保留后需在 BOM 明细中人工匹配。"
     />
 
-    <NAlert v-if="!canImportParts && !canImportStock" type="warning" :bordered="false">
-      当前账号没有导入权限（物料档案导入需要 material.edit，期初库存导入需要 inventory.write）。你仍可查看导入任务记录。
+    <NAlert
+      v-if="!canImportParts && !canImportStock && !canImportBom"
+      type="warning"
+      :bordered="false"
+    >
+      当前账号没有导入权限（物料档案导入需要 material.edit，期初库存导入需要 inventory.write，BOM 导入需要 bom.write）。你仍可查看导入任务记录。
     </NAlert>
 
-    <div v-if="canImportParts || canImportStock" class="ps-card" style="margin-top: 12px">
+    <div
+      v-if="canImportParts || canImportStock || canImportBom"
+      class="ps-card"
+      style="margin-top: 12px"
+    >
       <div class="ps-section-title">
         <span>新建导入预览</span>
         <span class="ps-muted">
@@ -585,7 +791,11 @@ async function loadParameterTargets(): Promise<void> {
       <div class="ps-form-grid">
         <div class="ps-field">
           <label class="ps-field-label">导入类型</label>
-          <NSelect v-model:value="importType" :options="importTypeOptions" />
+          <NSelect
+            v-model:value="importType"
+            :options="importTypeOptions"
+            :disabled="Boolean(commitResult) || committing"
+          />
         </div>
         <div class="ps-field">
           <label class="ps-field-label">文件（CSV / XLSX）</label>
@@ -598,6 +808,76 @@ async function loadParameterTargets(): Promise<void> {
           />
           <span v-if="file" class="ps-muted">已选择：{{ file.name }}</span>
         </div>
+        <template v-if="importType === 'bom'">
+          <div class="ps-field">
+            <label class="ps-field-label">目标项目（仅启用项目）</label>
+            <NSelect
+              :value="bomProjectId"
+              :options="bomProjectOptions"
+              :loading="bomProjectsLoading"
+              :disabled="Boolean(commitResult) || committing"
+              placeholder="选择项目"
+              filterable
+              @update:value="onBomProjectChange"
+            />
+            <span v-if="bomProjectsError" class="ps-muted" style="color: var(--ps-danger)">
+              项目选项加载失败
+            </span>
+          </div>
+          <div class="ps-field">
+            <label class="ps-field-label">目标 BOM</label>
+            <NSelect
+              :value="bomId"
+              :options="bomBomOptions"
+              :loading="bomProjectLoading"
+              :disabled="!bomProjectId || Boolean(commitResult) || committing"
+              placeholder="选择 BOM"
+              filterable
+              @update:value="onBomChange"
+            />
+            <span v-if="bomProjectError" class="ps-muted" style="color: var(--ps-danger)">
+              项目 BOM 加载失败
+            </span>
+          </div>
+          <div class="ps-field">
+            <label class="ps-field-label">目标草稿版本（必填）</label>
+            <NSelect
+              :value="bomVersionId"
+              :options="bomVersionOptions"
+              :disabled="!bomId || Boolean(commitResult) || committing"
+              placeholder="仅草稿版本可导入"
+              @update:value="onBomVersionChange"
+            />
+          </div>
+          <div v-if="bomProjectLoading" class="ps-field">
+            <span class="ps-muted">正在加载项目 BOM…</span>
+          </div>
+          <div
+            v-if="bomId && selectedBom && !bomVersionOptions.length"
+            class="ps-field ps-span-2"
+          >
+            <div class="ps-hint-box" style="color: var(--ps-warning)">
+              该 BOM 暂无草稿版本，BOM 导入只能写入草稿版本。请先
+              <RouterLink
+                class="ps-link"
+                :to="{ name: 'bom-detail', params: { id: bomId } }"
+              >
+                前往 BOM 页面创建草稿版本
+              </RouterLink>
+              。
+            </div>
+          </div>
+          <div v-if="bomPreselectError" class="ps-field ps-span-2">
+            <ErrorAlert :error="bomPreselectError" title="预选目标版本失败" />
+          </div>
+          <div class="ps-field ps-span-2">
+            <div class="ps-hint-box">
+              BOM 导入映射字段：internal_code、mpn、manufacturer、name、package、designators、quantity、unit；
+              必填 quantity，且至少映射一个标识字段（internal_code、mpn、name、designators）。
+              精确匹配成功的行会关联物料；候选/未匹配行仍会保留在 BOM 中，提交后请到 BOM 明细人工确认，预览不会自动确认候选。
+            </div>
+          </div>
+        </template>
         <template v-if="importType === 'parts'">
           <div class="ps-field">
             <label class="ps-field-label">处理模式</label>
@@ -775,7 +1055,81 @@ async function loadParameterTargets(): Promise<void> {
               <td class="ps-mono">{{ row.row_number }}</td>
               <td><StatusTag kind="importAction" :value="row.action" /></td>
               <td class="ps-wrap">
-                <pre class="ps-pre" style="max-height: 110px">{{ rowDataText(row) }}</pre>
+                <template v-if="preview.import_type === 'bom'">
+                  <div v-if="bomRowData(row)">
+                    <div>
+                      <span class="ps-muted">位号：</span>
+                      {{ bomRowData(row)?.designators || '—' }}
+                      <span class="ps-muted"> · 数量：</span>
+                      {{ formatQuantity(bomRowData(row)?.quantity, bomRowData(row)?.unit) }}
+                    </div>
+                    <div v-if="bomRowData(row)?.part_id">
+                      <span class="ps-muted">自动匹配物料：</span>
+                      <RouterLink
+                        class="ps-link ps-mono"
+                        :to="{
+                          name: 'part-detail',
+                          params: { id: bomRowData(row)?.part_id as string },
+                        }"
+                      >
+                        {{ bomRowData(row)?.part_id }}…
+                      </RouterLink>
+                    </div>
+                    <div
+                      v-if="
+                        bomRowData(row)?.raw_internal_code ||
+                        bomRowData(row)?.raw_mpn ||
+                        bomRowData(row)?.raw_manufacturer ||
+                        bomRowData(row)?.raw_name ||
+                        bomRowData(row)?.raw_package
+                      "
+                      class="ps-muted"
+                    >
+                      原始：
+                      <span v-if="bomRowData(row)?.raw_internal_code">
+                        编号 {{ bomRowData(row)?.raw_internal_code }}
+                      </span>
+                      <span v-if="bomRowData(row)?.raw_mpn">
+                        · 型号 {{ bomRowData(row)?.raw_mpn }}
+                      </span>
+                      <span v-if="bomRowData(row)?.raw_manufacturer">
+                        · 制造商 {{ bomRowData(row)?.raw_manufacturer }}
+                      </span>
+                      <span v-if="bomRowData(row)?.raw_name">
+                        · 名称 {{ bomRowData(row)?.raw_name }}
+                      </span>
+                      <span v-if="bomRowData(row)?.raw_package">
+                        · 封装 {{ bomRowData(row)?.raw_package }}
+                      </span>
+                    </div>
+                    <div
+                      v-if="(bomRowData(row)?.candidates?.length ?? 0) > 0"
+                      style="margin-top: 4px"
+                    >
+                      <div class="ps-muted">候选物料（预览不确认，提交后到 BOM 明细人工匹配）：</div>
+                      <div
+                        v-for="candidate in bomRowData(row)?.candidates ?? []"
+                        :key="candidate.part_id"
+                        class="ps-muted"
+                      >
+                        <span class="ps-mono">{{ candidate.internal_code }}</span>
+                        · {{ candidate.name }}
+                        <template v-if="candidate.manufacturer_name || candidate.mpn">
+                          · {{ candidate.manufacturer_name ?? '—' }} / {{ candidate.mpn ?? '—' }}
+                        </template>
+                      </div>
+                    </div>
+                    <div
+                      v-else-if="!bomRowData(row)?.part_id"
+                      class="ps-muted"
+                      style="margin-top: 4px"
+                    >
+                      无候选物料，导入后保留为未匹配行。
+                    </div>
+                  </div>
+                  <pre v-else class="ps-pre" style="max-height: 110px">{{ rowDataText(row) }}</pre>
+                </template>
+                <pre v-else class="ps-pre" style="max-height: 110px">{{ rowDataText(row) }}</pre>
               </td>
               <td class="ps-wrap">
                 <div v-for="text in rowErrorLabels(row)" :key="`e-${text}`" style="color: var(--ps-danger)">
@@ -842,6 +1196,27 @@ async function loadParameterTargets(): Promise<void> {
           已应用 {{ commitResult.applied_rows }} 行 · 失败 {{ commitResult.failed_rows }} 行
         </span>
       </div>
+      <NAlert
+        v-if="commitResult.import_type === 'bom' && bomPreviewTarget"
+        type="info"
+        :bordered="false"
+        title="BOM 导入已提交"
+        style="margin-bottom: 12px"
+      >
+        未匹配或仅匹配到候选的 BOM 行已原样保留在目标版本中，导入不会自动确认候选。
+        请前往 BOM 版本明细中人工匹配：
+        <RouterLink
+          class="ps-link"
+          :to="{
+            name: 'bom-detail',
+            params: { id: bomPreviewTarget.bomId },
+            query: { version: bomPreviewTarget.versionId },
+          }"
+        >
+          打开目标 BOM 版本
+        </RouterLink>
+        。
+      </NAlert>
       <div class="ps-table-wrap">
         <table class="ps-table">
           <thead>

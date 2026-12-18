@@ -1,6 +1,6 @@
 # PartStow — 配置参考
 
-> 状态：V0.1.0 已实现。所有 `PARTSTOW_*` 变量由 `backend/app/core/config.py` 在启动时校验；配置无效时应用拒绝启动，不会静默回退。`.env` 示例见仓库根目录 `.env.example`，不得提交真实密钥。
+> 状态：V0.2.0 Workflow 已在开发树实现；配置项没有新增。所有 `PARTSTOW_*` 变量由 `backend/app/core/config.py` 在启动时校验；配置无效时应用拒绝启动，不会静默回退。`.env` 示例见仓库根目录 `.env.example`，不得提交真实密钥。
 
 ## 1. 基本配置
 
@@ -29,7 +29,7 @@
 .sch,.brd,.sp,.cir,.lib,.mod
 ```
 
-附件不提供内嵌预览（属于 V0.2.0 的 ATT-03）；文件始终以 `Content-Disposition: attachment` 下载。不要依赖扩展名做安全判断，服务端同时限制大小、随机化存储路径并在响应中添加 `X-Content-Type-Options: nosniff`。
+附件按实际字节内容识别 PNG/JPEG/GIF/WebP/BMP/PDF 后可内联预览；其他文件和外链只能以下载方式访问。不要依赖扩展名做安全判断，服务端同时限制大小、随机化存储路径，并在下载/预览响应中添加 `X-Content-Type-Options: nosniff`；预览还带受限 CSP 和私有缓存策略。
 
 本仓库的 Compose 配置默认使用 `.env` 中的 `PARTSTOW_SECRET_KEY` 环境变量：Docker Compose（非 Swarm）会把 `secrets` 以 `root:root 0400` 挂载，而应用容器以非 root 用户运行（参见 [Docker Compose secret 权限讨论](https://stackoverflow.com/questions/78766147/how-to-use-docker-compose-secrets-with-a-non-root-user-when-a-file-is-required)）。`PARTSTOW_SECRET_KEY_FILE` 适用于直接运行、systemd 或能够控制文件所有权的编排；不要把同一个密钥同时配置为两种形式。`.env.example` 中的空值会让 Compose 拒绝启动，避免误用弱默认值。
 

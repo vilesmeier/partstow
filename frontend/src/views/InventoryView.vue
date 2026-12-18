@@ -14,11 +14,12 @@ import {
 } from 'naive-ui'
 import { RouterLink, useRoute } from 'vue-router'
 
-import { inventoryApi, locationsApi } from '@/api/endpoints'
+import { inventoryApi, locationsApi, projectsApi } from '@/api/endpoints'
 import type {
   LocationView,
   LotView,
   MovementView,
+  ProjectView,
   StockItemView,
 } from '@/api/types'
 import ErrorAlert from '@/components/ErrorAlert.vue'
@@ -85,7 +86,10 @@ const lotsError = ref<unknown>(null)
 
 // ------------------------------------------------------------------ movements
 const movementFilters = reactive({
-  part_id: null as string | null,
+  part_id:
+    typeof route.query.part_id === 'string' ? route.query.part_id : (null as string | null),
+  project_id:
+    typeof route.query.project_id === 'string' ? route.query.project_id : (null as string | null),
   location_id: null as string | null,
   type: null as string | null,
   dateRange: null as [number, number] | null,
@@ -106,6 +110,15 @@ const adjustShow = ref(false)
 const reverseShow = ref(false)
 const activeStockItem = ref<StockItemView | null>(null)
 const reverseMovement = ref<MovementView | null>(null)
+
+const projects = ref<ProjectView[]>([])
+
+const projectFilterOptions = computed(() =>
+  projects.value.map((project) => ({
+    label: `${project.code} · ${project.name}${project.status === 'archived' ? '（已归档）' : ''}`,
+    value: project.id,
+  })),
+)
 
 const locationFilterOptions = computed(() =>
   [...locations.value]
@@ -168,6 +181,15 @@ async function loadLocations(): Promise<void> {
     locations.value = await locationsApi.list()
   } catch {
     locations.value = []
+  }
+}
+
+async function loadProjects(): Promise<void> {
+  try {
+    const page = await projectsApi.list({ page: 1, page_size: 100, sort: 'code' })
+    projects.value = page.items
+  } catch {
+    projects.value = []
   }
 }
 
@@ -236,6 +258,7 @@ async function loadMovements(nextPage = movementsPage.value): Promise<void> {
       page: nextPage,
       page_size: movementsPageSize.value,
       part_id: movementFilters.part_id ?? undefined,
+      project_id: movementFilters.project_id ?? undefined,
       location_id: movementFilters.location_id ?? undefined,
       type: movementFilters.type ?? undefined,
       date_from: range ? new Date(range[0]).toISOString() : undefined,
@@ -290,6 +313,7 @@ function searchMovements(): void {
 }
 function resetMovements(): void {
   movementFilters.part_id = null
+  movementFilters.project_id = null
   movementFilters.location_id = null
   movementFilters.type = null
   movementFilters.dateRange = null
@@ -363,6 +387,7 @@ watch(activeTab, (tab) => {
 
 onMounted(async () => {
   void loadLocations()
+  void loadProjects()
   if (activeTab.value === 'stock') await loadStock(1)
   else if (activeTab.value === 'lots') await loadLots(1)
   else await loadMovements(1)
@@ -618,6 +643,16 @@ onMounted(async () => {
               <PartSelect v-model="movementFilters.part_id" placeholder="全部物料" />
             </div>
             <div class="ps-field">
+              <span class="ps-field-label">项目（出库关联）</span>
+              <NSelect
+                v-model:value="movementFilters.project_id"
+                :options="projectFilterOptions"
+                placeholder="全部项目"
+                clearable
+                filterable
+              />
+            </div>
+            <div class="ps-field">
               <span class="ps-field-label">库位（含子库位）</span>
               <NSelect
                 v-model:value="movementFilters.location_id"
@@ -707,6 +742,13 @@ onMounted(async () => {
                     </div>
                     <div v-if="movement.import_job_id" class="ps-muted">
                       来自导入（第 {{ movement.import_row_number }} 行）
+                    </div>
+                    <div v-if="movement.project_id" class="ps-muted">
+                      项目 {{ movement.project_code }} {{ movement.project_name }}
+                      <template v-if="movement.bom_code">
+                        · {{ movement.bom_code }} {{ movement.bom_name }} /
+                        {{ movement.bom_version }}
+                      </template>
                     </div>
                     <div class="ps-muted ps-mono">分组 {{ movement.group_id.slice(0, 8) }}…</div>
                   </td>

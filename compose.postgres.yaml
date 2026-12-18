@@ -16,7 +16,7 @@ services:
 
   partstow:
     build: .
-    image: partstow:0.1.0-dev
+    image: partstow:0.2.0-dev
     restart: unless-stopped
     env_file:
       - .env

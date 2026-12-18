@@ -8,6 +8,7 @@ import os
 import tempfile
 from collections.abc import Callable
 from datetime import UTC, date, datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -16,7 +17,7 @@ from fastapi import UploadFile
 from openpyxl import load_workbook
 from pydantic import ValidationError
 from sqlalchemy import delete, func, select, update
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.core.codes import normalize_code
 from app.core.config import Settings
@@ -31,8 +32,11 @@ from app.core.errors import (
 )
 from app.core.pagination import PageParams, resolve_sort
 from app.core.schemas import Page, make_page
-from app.core.units import parse_scaled_quantity
+from app.core.units import convert_inventory_decimal, format_scaled, parse_scaled_quantity
 from app.models import (
+    Bom,
+    BomItem,
+    BomVersion,
     Category,
     ImportJob,
     Location,
@@ -48,6 +52,9 @@ from app.modules.category.schemas import ParameterValueInput
 from app.modules.category.service import CategoryService, get_effective_definitions
 from app.modules.import_export.fields import (
     ALIASES,
+    BOM_FIELDS,
+    BOM_IDENTIFIER_FIELDS,
+    BOM_REQUIRED,
     OPENING_STOCK_FIELDS,
     OPENING_STOCK_REQUIRED,
     PARAM_TARGET_PREFIX,
@@ -78,8 +85,16 @@ from app.modules.material.service import (
     _validate_integer_unit,
     normalize_mpn,
 )
+from app.modules.project.matching import (
+    clean_unit,
+    designator_tokens,
+    has_duplicate_designators,
+    match_bom_part,
+    normalize_designators,
+    parse_bom_quantity,
+)
 
-SUPPORTED_IMPORT_TYPES = {"parts", "opening_stock"}
+SUPPORTED_IMPORT_TYPES = {"parts", "opening_stock", "bom"}
 SUPPORTED_EXTENSIONS = {".csv", ".xlsx"}
 
 
@@ -219,8 +234,25 @@ class ImportService:
             options = ImportOptions()
         if import_type not in SUPPORTED_IMPORT_TYPES:
             raise DomainValidationError(
-                "import_type must be parts or opening_stock",
+                "import_type must be parts, opening_stock, or bom",
                 code="invalid_import_type",
+            )
+        if import_type == "bom":
+            if not options.bom_version_id or not options.bom_version_id.strip():
+                raise DomainValidationError(
+                    "bom_version_id is required for BOM import",
+                    code="bom_version_id_required",
+                )
+            options.bom_version_id = options.bom_version_id.strip()
+            if options.mode != "create" or options.update_fields:
+                raise DomainValidationError(
+                    "bom import supports create mode only",
+                    code="invalid_import_options",
+                )
+        elif options.bom_version_id is not None:
+            raise DomainValidationError(
+                "bom_version_id is only valid for BOM import",
+                code="invalid_import_options",
             )
         if import_type == "opening_stock":
             if options.mode != "create" or options.update_fields or options.field_mapping:
@@ -230,7 +262,7 @@ class ImportService:
                         "opening_stock import supports create mode only",
                         code="invalid_import_options",
                     )
-        else:
+        elif import_type == "parts":
             if options.mode == "update":
                 if not options.update_fields:
                     raise DomainValidationError(
@@ -364,11 +396,15 @@ class ImportService:
     def _allowed_fields(self, import_type: str) -> set[str]:
         if import_type == "parts":
             return PARTS_FIELDS
+        if import_type == "bom":
+            return BOM_FIELDS
         return OPENING_STOCK_FIELDS
 
     def _required_fields(self, import_type: str, options: ImportOptions) -> list[str]:
         if import_type == "opening_stock":
             return list(OPENING_STOCK_REQUIRED)
+        if import_type == "bom":
+            return list(BOM_REQUIRED)
         if options.mode == "create":
             return list(PARTS_REQUIRED_CREATE)
         required: list[str] = []
@@ -459,6 +495,20 @@ class ImportService:
                     "missing_required_fields": missing,
                 },
             )
+        if import_type == "bom" and not (set(mapping.values()) & BOM_IDENTIFIER_FIELDS):
+            raise DomainValidationError(
+                "At least one BOM identifier field must be mapped: "
+                + ", ".join(sorted(BOM_IDENTIFIER_FIELDS)),
+                code="missing_required_mapping",
+                details={
+                    "columns": columns,
+                    "suggested_mapping": self._suggest_mapping(
+                        import_type, columns, param_keys if allow_params else None
+                    ),
+                    "mapping": mapping,
+                    "missing_required_fields": sorted(BOM_IDENTIFIER_FIELDS),
+                },
+            )
         unmapped = [column for column in columns if column not in mapping]
         return mapping, unmapped, required
 
@@ -473,7 +523,7 @@ class ImportService:
     ) -> ImportPreviewResponse:
         if import_type not in SUPPORTED_IMPORT_TYPES:
             raise DomainValidationError(
-                "import_type must be parts or opening_stock",
+                "import_type must be parts, opening_stock, or bom",
                 code="invalid_import_type",
             )
         options = self._parse_options(options_raw, import_type)
@@ -572,7 +622,9 @@ class ImportService:
     ) -> tuple[list[ImportRowView], bool]:
         if import_type == "parts":
             return self._plan_parts(session, rows, options), False
-        return self._plan_opening_stock(session, rows, options, source_hash, exclude_job_id)
+        if import_type == "opening_stock":
+            return self._plan_opening_stock(session, rows, options, source_hash, exclude_job_id)
+        return self._plan_bom(session, rows, options), False
 
     def _raw_values(self, row: dict[str, str], mapping: dict[str, str]) -> dict[str, str]:
         source_by_target = {target: source for source, target in mapping.items()}
@@ -925,6 +977,168 @@ class ImportService:
             "updates": updates,
         }, errors
 
+    def _load_bom_target(self, session: Session, version_id: str) -> BomVersion:
+        version = session.scalar(
+            select(BomVersion)
+            .options(
+                joinedload(BomVersion.bom).joinedload(Bom.project),
+                selectinload(BomVersion.items),
+            )
+            .where(BomVersion.id == version_id)
+        )
+        if version is None:
+            raise NotFoundError("BOM version not found", code="bom_version_not_found")
+        if version.bom.project.status != "active":
+            raise ConflictError(
+                "project_archived",
+                "BOM import requires an active project",
+            )
+        if version.state != "draft":
+            raise ConflictError(
+                "bom_version_locked",
+                "BOM imports can only target a draft version",
+                details={"state": version.state},
+            )
+        return version
+
+    def _plan_bom(
+        self,
+        session: Session,
+        rows: list[tuple[int, dict[str, str]]],
+        options: ImportOptions,
+    ) -> list[ImportRowView]:
+        target = self._load_bom_target(session, options.bom_version_id or "")
+        seen_tokens: set[str] = set()
+        for existing in target.items:
+            seen_tokens.update(designator_tokens(existing.designators))
+        results: list[ImportRowView] = []
+
+        def clean_optional(
+            value: str | None, field: str, max_length: int, errors: list[str]
+        ) -> str | None:
+            try:
+                return _clean_text(value, field, max_length)
+            except DomainValidationError:
+                errors.append(f"{field}_too_long")
+                return None
+
+        for row_number, row in rows:
+            raw = self._raw_values(row, options.field_mapping)
+            errors: list[str] = []
+            warnings: list[str] = []
+            raw_internal_code = clean_optional(
+                raw.get("internal_code"), "internal_code", 64, errors
+            )
+            raw_mpn = clean_optional(raw.get("mpn"), "mpn", 200, errors)
+            raw_manufacturer = clean_optional(raw.get("manufacturer"), "manufacturer", 160, errors)
+            raw_name = clean_optional(raw.get("name"), "name", 500, errors)
+            raw_package = clean_optional(raw.get("package"), "package", 200, errors)
+            designators_value = raw.get("designators", "").strip()
+            if len(designators_value) > 1000:
+                errors.append("designators_too_long")
+            designators = normalize_designators(designators_value)
+            if designators and has_duplicate_designators(designators):
+                errors.append("duplicate_bom_designator")
+
+            quantity_value: str | None = None
+            quantity_scale: int | None = None
+            quantity_text = raw.get("quantity", "").strip()
+            if not quantity_text:
+                errors.append("quantity_required")
+            else:
+                try:
+                    parsed_quantity, quantity_scale = parse_bom_quantity(quantity_text)
+                except DomainValidationError:
+                    errors.append("quantity_invalid")
+                else:
+                    quantity_value = format_scaled(parsed_quantity, quantity_scale)
+
+            match = match_bom_part(
+                session,
+                raw_internal_code=raw_internal_code,
+                raw_manufacturer=raw_manufacturer,
+                raw_mpn=raw_mpn,
+            )
+            warnings.extend(match.warnings)
+            part = match.part
+            raw_unit_value = raw.get("unit", "").strip()
+            unit_value: str | None
+            if raw_unit_value:
+                try:
+                    unit_value = clean_unit(raw_unit_value)
+                except DomainValidationError:
+                    errors.append("unit_invalid")
+                    unit_value = part.base_unit if part is not None else "pcs"
+            else:
+                unit_value = part.base_unit if part is not None else "pcs"
+            if (
+                raw_unit_value
+                and unit_value is not None
+                and part is not None
+                and unit_value != part.base_unit
+            ):
+                try:
+                    convert_inventory_decimal(Decimal(1), unit_value, part.base_unit)
+                except ValueError:
+                    warnings.append("unit_incompatible")
+                else:
+                    warnings.append("unit_conversion_required")
+            if not any(
+                (
+                    part is not None,
+                    designators,
+                    raw_internal_code,
+                    raw_mpn,
+                    raw_name,
+                )
+            ):
+                errors.append("bom_item_identification_required")
+
+            tokens = set(designator_tokens(designators))
+            if tokens & seen_tokens:
+                errors.append("duplicate_bom_designator")
+            if not errors:
+                seen_tokens.update(tokens)
+            candidates = [
+                {
+                    "part_id": candidate.id,
+                    "internal_code": candidate.internal_code,
+                    "name": candidate.name,
+                    "manufacturer_name": (
+                        candidate.manufacturer.name if candidate.manufacturer is not None else None
+                    ),
+                    "mpn": candidate.mpn,
+                    "package": candidate.package,
+                    "base_unit": candidate.base_unit,
+                    "status": candidate.status,
+                }
+                for candidate in match.candidates
+            ]
+            data = {
+                "part_id": part.id if part is not None else None,
+                "designators": designators,
+                "quantity": quantity_value,
+                "quantity_scale": quantity_scale,
+                "unit": unit_value,
+                "raw_internal_code": raw_internal_code,
+                "raw_manufacturer": raw_manufacturer,
+                "raw_mpn": raw_mpn,
+                "raw_name": raw_name,
+                "raw_package": raw_package,
+                "candidates": candidates,
+            }
+            results.append(
+                ImportRowView(
+                    row_number=row_number,
+                    action="create" if not errors else "error",
+                    can_commit=not errors,
+                    errors=errors,
+                    warnings=list(dict.fromkeys(warnings)),
+                    data=data,
+                )
+            )
+        return results
+
     def _plan_opening_stock(
         self,
         session: Session,
@@ -1053,6 +1267,114 @@ class ImportService:
         return results, duplicate_file
 
     # ------------------------------------------------------------------ commit
+    def _apply_bom_import(
+        self,
+        session: Session,
+        ctx: ServiceContext,
+        job_id: str,
+        version_id: str,
+        selected: list[ImportRowView],
+    ) -> list[ImportRowResult]:
+        target = self._load_bom_target(session, version_id)
+        seen_tokens: set[str] = set()
+        for existing in target.items:
+            seen_tokens.update(designator_tokens(existing.designators))
+        next_sort_order = max((item.sort_order for item in target.items), default=-1) + 1
+        results: list[ImportRowResult] = []
+        for row in selected:
+            data = row.data
+            quantity_value = data.get("quantity")
+            quantity_scale = data.get("quantity_scale")
+            if not quantity_value or quantity_scale is None:
+                raise ConflictError(
+                    "bom_import_row_invalid",
+                    "BOM import row has no valid quantity",
+                    details={"row_number": row.row_number},
+                )
+            try:
+                quantity, scale = parse_bom_quantity(str(quantity_value), int(quantity_scale))
+            except DomainValidationError as exc:
+                raise ConflictError(
+                    "bom_import_row_invalid",
+                    "BOM import row quantity is no longer valid",
+                    details={"row_number": row.row_number},
+                ) from exc
+            designators = normalize_designators(data.get("designators"))
+            tokens = set(designator_tokens(designators))
+            if has_duplicate_designators(designators) or tokens & seen_tokens:
+                raise ConflictError(
+                    "duplicate_bom_designator",
+                    "BOM import row duplicates an existing designator",
+                    details={"row_number": row.row_number},
+                )
+            part_id = data.get("part_id")
+            if part_id:
+                part = session.get(Part, part_id)
+                if part is None or part.status == "archived":
+                    raise ConflictError(
+                        "bom_import_part_unavailable",
+                        "A matched part for the BOM import is no longer available",
+                        details={"row_number": row.row_number, "part_id": part_id},
+                    )
+            try:
+                unit = clean_unit(data.get("unit"))
+            except DomainValidationError as exc:
+                raise ConflictError(
+                    "bom_import_row_invalid",
+                    "BOM import row has no valid unit",
+                    details={"row_number": row.row_number},
+                ) from exc
+            if unit is None:
+                raise ConflictError(
+                    "bom_import_row_invalid",
+                    "BOM import row has no unit",
+                    details={"row_number": row.row_number},
+                )
+            item = BomItem(
+                bom_version_id=target.id,
+                part_id=part_id,
+                designators=designators,
+                quantity=quantity,
+                quantity_scale=scale,
+                unit=unit,
+                raw_internal_code=_clean_text(
+                    data.get("raw_internal_code"), "raw_internal_code", 64
+                ),
+                raw_manufacturer=_clean_text(data.get("raw_manufacturer"), "raw_manufacturer", 160),
+                raw_mpn=_clean_text(data.get("raw_mpn"), "raw_mpn", 200),
+                raw_name=_clean_text(data.get("raw_name"), "raw_name", 500),
+                raw_package=_clean_text(data.get("raw_package"), "raw_package", 200),
+                sort_order=next_sort_order,
+                snapshot_json=None,
+            )
+            session.add(item)
+            _flush(session)
+            record_audit(
+                session,
+                ctx,
+                action="bom_item.import",
+                target_type="bom_item",
+                target_id=item.id,
+                summary="Imported BOM item",
+                details={
+                    "bom_version_id": target.id,
+                    "import_job_id": job_id,
+                    "row_number": row.row_number,
+                    "part_id": part_id,
+                },
+            )
+            seen_tokens.update(tokens)
+            next_sort_order += 1
+            results.append(
+                ImportRowResult(
+                    row_number=row.row_number,
+                    status="created",
+                    ref_id=item.id,
+                )
+            )
+        _flush(session)
+        return results
+
     def commit(
         self,
         ctx: ServiceContext,
@@ -1173,7 +1495,7 @@ class ImportService:
                                 ref_id=part_id,
                             )
                         )
-            else:
+            elif import_type == "opening_stock":
                 inventory = InventoryService(self.db)
                 for row in selected:
                     payload = ReceiveRequest.model_validate(row.data)
@@ -1192,6 +1514,15 @@ class ImportService:
                             ref_id=response.movement.id,
                         )
                     )
+            else:
+                assert options.bom_version_id is not None
+                result_rows = self._apply_bom_import(
+                    session,
+                    ctx,
+                    job_id,
+                    options.bom_version_id,
+                    selected,
+                )
             committed = ImportCommitResponse(
                 job_id=job_id,
                 import_type=import_type,  # type: ignore[arg-type]

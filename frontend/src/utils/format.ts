@@ -169,6 +169,68 @@ export function movementTypeTagType(type: string): TagType {
   return MOVEMENT_TAG_TYPES[type] ?? 'default'
 }
 
+export function projectStatusLabel(status: string): string {
+  return { active: '进行中', archived: '已归档' }[status] ?? status
+}
+
+export function bomVersionStateLabel(state: string): string {
+  return { draft: '草稿', released: '已发布', archived: '已归档' }[state] ?? state
+}
+
+export function shortageBasisLabel(basis: string | null | undefined): string {
+  return { realtime: '实时缺口（仅扣减可用库存）', projected: '预计缺口（再扣减在途）' }[
+    basis ?? ''
+  ] ?? (basis || '—')
+}
+
+export function purchaseSourceLabel(source: string): string {
+  return { manual: '手工', shortage: '缺料', low_stock: '低库存' }[source] ?? source
+}
+
+export function purchaseRequestStateLabel(state: string): string {
+  return { open: '待处理', confirmed: '已确认', cancelled: '已取消' }[state] ?? state
+}
+
+export function purchaseOrderStateLabel(state: string): string {
+  return (
+    {
+      draft: '草稿',
+      ordered: '已下单',
+      partially_received: '部分收货',
+      received: '已收货',
+      cancelled: '已取消',
+      closed_partial: '部分关闭',
+    }[state] ?? state
+  )
+}
+
+export function receiptDispositionLabel(disposition: string): string {
+  return { qualified: '合格入库', quarantine: '隔离入库', rejected: '拒收' }[disposition] ?? disposition
+}
+
+export function shortagePendingReasonLabel(reason: string): string {
+  return (
+    {
+      unmatched_part: '未匹配物料',
+      unit_incompatible: '单位不兼容',
+      quantity_precision: '数量精度无法表示',
+      quantity_overflow: '数量超出精度上限',
+    }[reason] ?? reason
+  )
+}
+
+export function lowStockSkipReasonLabel(reason: string): string {
+  return (
+    {
+      part_not_found: '物料不存在',
+      part_not_active: '物料未启用',
+      min_stock_not_set: '未设置最低库存',
+      not_low_stock: '可用库存未低于最低库存',
+      existing_request: '已存在相同低库存申请',
+    }[reason] ?? reason
+  )
+}
+
 export function importIssueLabel(code: string): string {
   return (
     {
@@ -206,6 +268,22 @@ export function importIssueLabel(code: string): string {
       date_invalid: '日期格式无效',
       expiry_before_mfg: '有效期早于生产日期',
       required_parameter_values_not_imported: '必填参数未随导入提供',
+      unit_invalid: '计量单位无效',
+      designators_too_long: '位号过长',
+      internal_code_too_long: '内部编号过长',
+      mpn_too_long: '型号过长',
+      manufacturer_too_long: '制造商过长',
+      name_too_long: '名称过长',
+      package_too_long: '封装过长',
+      bom_item_identification_required: 'BOM 行需要匹配物料或至少一个原始标识字段',
+      duplicate_bom_designator: '位号重复',
+      internal_code_not_found: '内部编号未找到对应物料',
+      ambiguous_manufacturer_mpn: '制造商 + 型号匹配到多个物料',
+      manufacturer_required: '仅有型号时缺少制造商',
+      candidate_selection_required: '存在候选物料，需人工确认',
+      no_part_match: '未匹配到物料',
+      unit_incompatible: 'BOM 单位与物料单位不兼容',
+      unit_conversion_required: 'BOM 单位与物料单位不同，需要换算',
     }[code] ?? code
   )
 }

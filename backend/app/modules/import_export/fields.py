@@ -43,6 +43,23 @@ OPENING_STOCK_FIELDS: Final = {
     "reason",
 }
 OPENING_STOCK_REQUIRED: Final = ("internal_code", "location_code", "lot_code", "quantity")
+BOM_FIELDS: Final = {
+    "internal_code",
+    "mpn",
+    "manufacturer",
+    "name",
+    "package",
+    "designators",
+    "quantity",
+    "unit",
+}
+BOM_REQUIRED: Final = ("quantity",)
+BOM_IDENTIFIER_FIELDS: Final = {
+    "internal_code",
+    "mpn",
+    "name",
+    "designators",
+}
 PARAM_TARGET_PREFIX: Final = "param:"
 
 ALIASES: Final[dict[str, tuple[str, ...]]] = {
@@ -58,9 +75,20 @@ ALIASES: Final[dict[str, tuple[str, ...]]] = {
         "物料编号",
         "物料编码",
         "内部物料编号",
+        "内部物料号",
         "料号",
     ),
-    "name": ("name", "part_name", "partname", "名称", "物料名称", "品名"),
+    "name": (
+        "name",
+        "part_name",
+        "partname",
+        "comment",
+        "value",
+        "comment_value",
+        "名称",
+        "物料名称",
+        "品名",
+    ),
     "category_code": (
         "category_code",
         "categorycode",
@@ -84,7 +112,7 @@ ALIASES: Final[dict[str, tuple[str, ...]]] = {
         "型号",
         "制造商型号",
     ),
-    "package": ("package", "封装"),
+    "package": ("package", "footprint", "footprint_name", "封装"),
     "description": ("description", "描述", "说明"),
     "base_unit": ("base_unit", "baseunit", "unit", "单位", "计量单位"),
     "quantity_scale": (
@@ -122,6 +150,17 @@ ALIASES: Final[dict[str, tuple[str, ...]]] = {
         "内部批号",
     ),
     "quantity": ("quantity", "qty", "数量"),
+    "unit": ("unit", "uom", "单位", "计量单位"),
+    "designators": (
+        "designator",
+        "designators",
+        "designation",
+        "reference",
+        "references",
+        "refdes",
+        "位号",
+        "位号列表",
+    ),
     "external_lot": (
         "external_lot",
         "externallot",

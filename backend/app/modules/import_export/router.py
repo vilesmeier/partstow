@@ -18,6 +18,7 @@ from app.api.deps import (
 from app.core.errors import DomainValidationError, ForbiddenError
 from app.core.schemas import Page
 from app.modules.auth.permissions import (
+    PERMISSION_BOM_WRITE,
     PERMISSION_INVENTORY_WRITE,
     PERMISSION_MATERIAL_EDIT,
 )
@@ -40,10 +41,11 @@ def _require_import_permission(auth: AuthContext, import_type: str) -> None:
     required = {
         "parts": PERMISSION_MATERIAL_EDIT,
         "opening_stock": PERMISSION_INVENTORY_WRITE,
+        "bom": PERMISSION_BOM_WRITE,
     }.get(import_type)
     if required is None:
         raise DomainValidationError(
-            "import_type must be parts or opening_stock",
+            "import_type must be parts, opening_stock, or bom",
             code="invalid_import_type",
         )
     if required not in auth.user.permissions:
@@ -145,6 +147,14 @@ def export_resource(
     group_id: str | None = Query(default=None, max_length=36),
     date_from: datetime | None = Query(default=None),
     date_to: datetime | None = Query(default=None),
+    project_id: str | None = Query(default=None, max_length=36),
+    bom_version_id: str | None = Query(default=None, max_length=36),
+    supplier_id: str | None = Query(default=None, max_length=36),
+    state: str | None = Query(default=None, max_length=32),
+    source_type: str | None = Query(default=None, max_length=16),
+    planned_quantity: int | None = Query(default=None, ge=1),
+    ordered_from: datetime | None = Query(default=None),
+    ordered_to: datetime | None = Query(default=None),
 ) -> Response:
     filters: dict[str, object] = {}
     if resource == "parts":
@@ -176,8 +186,45 @@ def export_resource(
             "actor_id": actor_id,
             "movement_type": movement_type,
             "group_id": group_id,
+            "project_id": project_id,
+            "bom_version_id": bom_version_id,
             "date_from": date_from,
             "date_to": date_to,
+        }
+    elif resource == "bom":
+        if not bom_version_id:
+            raise DomainValidationError(
+                "bom_version_id is required for BOM export",
+                code="export_filter_required",
+            )
+        filters = {"bom_version_id": bom_version_id}
+    elif resource == "shortage":
+        if not bom_version_id or planned_quantity is None:
+            raise DomainValidationError(
+                "bom_version_id and planned_quantity are required for shortage export",
+                code="export_filter_required",
+            )
+        filters = {
+            "bom_version_id": bom_version_id,
+            "planned_quantity": planned_quantity,
+        }
+    elif resource == "purchase-orders":
+        filters = {
+            "q": q,
+            "state": state,
+            "supplier_id": supplier_id,
+            "part_id": part_id,
+            "ordered_from": ordered_from,
+            "ordered_to": ordered_to,
+        }
+    elif resource == "purchase-requests":
+        filters = {
+            "q": q,
+            "state": state,
+            "source_type": source_type,
+            "project_id": project_id,
+            "bom_version_id": bom_version_id,
+            "part_id": part_id,
         }
     output = ExportService(db, settings).export(resource, export_format, filters)
     return Response(

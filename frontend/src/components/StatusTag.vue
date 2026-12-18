@@ -32,6 +32,7 @@ const MAPS: Record<string, Record<string, Entry>> = {
   importType: {
     parts: { label: '物料档案', type: 'info' },
     opening_stock: { label: '期初库存', type: 'info' },
+    bom: { label: 'BOM 导入', type: 'info' },
   },
   importStatus: {
     previewed: { label: '已预览', type: 'info' },
@@ -51,6 +52,38 @@ const MAPS: Record<string, Record<string, Entry>> = {
     created: { label: '已创建', type: 'success' },
     updated: { label: '已更新', type: 'info' },
     failed: { label: '失败', type: 'error' },
+  },
+  project: {
+    active: { label: '进行中', type: 'success' },
+    archived: { label: '已归档', type: 'default' },
+  },
+  bomVersion: {
+    draft: { label: '草稿', type: 'info' },
+    released: { label: '已发布', type: 'success' },
+    archived: { label: '已归档', type: 'default' },
+  },
+  requestSource: {
+    manual: { label: '手工', type: 'info' },
+    shortage: { label: '缺料', type: 'warning' },
+    low_stock: { label: '低库存', type: 'warning' },
+  },
+  requestState: {
+    open: { label: '待处理', type: 'warning' },
+    confirmed: { label: '已确认', type: 'success' },
+    cancelled: { label: '已取消', type: 'default' },
+  },
+  orderState: {
+    draft: { label: '草稿', type: 'info' },
+    ordered: { label: '已下单', type: 'warning' },
+    partially_received: { label: '部分收货', type: 'warning' },
+    received: { label: '已收货', type: 'success' },
+    cancelled: { label: '已取消', type: 'default' },
+    closed_partial: { label: '部分关闭', type: 'default' },
+  },
+  receiptDisposition: {
+    qualified: { label: '合格入库', type: 'success' },
+    quarantine: { label: '隔离入库', type: 'warning' },
+    rejected: { label: '拒收', type: 'error' },
   },
 }
 

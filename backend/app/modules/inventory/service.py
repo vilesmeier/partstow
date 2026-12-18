@@ -27,9 +27,11 @@ from app.core.pagination import PageParams, resolve_sort
 from app.core.schemas import Page, make_page
 from app.core.units import format_scaled, parse_scaled_quantity
 from app.models import (
+    BomVersion,
     IdempotencyKey,
     Location,
     Part,
+    Project,
     StockItem,
     StockLot,
     StockMovement,
@@ -199,6 +201,8 @@ def movement_view(movement: StockMovement) -> MovementView:
     part = lot.part
     location = item.location
     actor = movement.actor
+    project = movement.project
+    version = movement.bom_version
     return MovementView(
         id=movement.id,
         type=movement.type,
@@ -225,6 +229,15 @@ def movement_view(movement: StockMovement) -> MovementView:
         occurred_at=movement.occurred_at,
         import_job_id=movement.import_job_id,
         import_row_number=movement.import_row_number,
+        project_id=movement.project_id,
+        project_code=project.code if project else None,
+        project_name=project.name if project else None,
+        bom_version_id=movement.bom_version_id,
+        bom_version=version.version if version else None,
+        bom_id=version.bom_id if version else None,
+        bom_code=version.bom.code if version else None,
+        bom_name=version.bom.name if version else None,
+        receipt_item_id=movement.receipt_item_id,
     )
 
 
@@ -834,6 +847,8 @@ class InventoryService:
         actor_id: str | None = None,
         movement_type: str | None = None,
         group_id: str | None = None,
+        project_id: str | None = None,
+        bom_version_id: str | None = None,
         date_from: datetime | None = None,
         date_to: datetime | None = None,
         sort: str | None = None,
@@ -863,6 +878,10 @@ class InventoryService:
                 conditions.append(StockMovement.type == movement_type)
             if group_id:
                 conditions.append(StockMovement.group_id == group_id)
+            if project_id:
+                conditions.append(StockMovement.project_id == project_id)
+            if bom_version_id:
+                conditions.append(StockMovement.bom_version_id == bom_version_id)
             if date_from:
                 conditions.append(StockMovement.occurred_at >= date_from)
             if date_to:
@@ -1112,6 +1131,29 @@ class InventoryService:
             raise NotFoundError("Stock item not found", code="stock_item_not_found")
         part = item.lot.part
         quantity = _parse_quantity(part, payload.quantity, "quantity", must_be_positive=True)
+        if payload.bom_version_id is not None and payload.project_id is None:
+            raise DomainValidationError(
+                "project_id is required when bom_version_id is supplied",
+                code="project_required_for_bom_version",
+            )
+        if payload.project_id is not None:
+            project = session.get(Project, payload.project_id)
+            if project is None:
+                raise NotFoundError("Project not found", code="project_not_found")
+            if project.status != "active":
+                raise ConflictError(
+                    "project_archived",
+                    "Stock cannot be issued against an archived project",
+                )
+        if payload.bom_version_id is not None:
+            version = session.get(BomVersion, payload.bom_version_id)
+            if version is None:
+                raise NotFoundError("BOM version not found", code="bom_version_not_found")
+            if version.bom.project_id != payload.project_id:
+                raise DomainValidationError(
+                    "BOM version does not belong to the selected project",
+                    code="bom_version_project_mismatch",
+                )
         now = datetime.now(UTC)
         result = session.execute(
             update(StockItem)
@@ -1149,6 +1191,8 @@ class InventoryService:
             actor_id=ctx.actor_id,
             reason=_clean_reason(payload.reason),
             occurred_at=now,
+            project_id=payload.project_id,
+            bom_version_id=payload.bom_version_id,
         )
         session.add(movement)
         record_audit(
@@ -1164,6 +1208,8 @@ class InventoryService:
                 "location_id": item.location_id,
                 "quantity": format_scaled(quantity, part.quantity_scale),
                 "base_unit": part.base_unit,
+                "project_id": payload.project_id,
+                "bom_version_id": payload.bom_version_id,
             },
         )
         _flush(session)
@@ -1543,6 +1589,11 @@ class InventoryService:
                 "reversal_of_reversal_not_allowed",
                 "A reversal movement cannot itself be reversed",
             )
+        if any(item.receipt_item_id is not None for item in originals):
+            raise ConflictError(
+                "receipt_movement_reversal_not_allowed",
+                "Purchase receipt stock movements must be corrected through the purchase workflow",
+            )
         original_ids = [item.id for item in originals]
         already = (
             session.scalar(
@@ -1625,6 +1676,8 @@ class InventoryService:
                 actor_id=ctx.actor_id,
                 reason=reason,
                 occurred_at=now,
+                project_id=item.project_id,
+                bom_version_id=item.bom_version_id,
             )
             session.add(movement)
             new_movements.append(movement)

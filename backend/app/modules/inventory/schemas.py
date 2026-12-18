@@ -105,6 +105,15 @@ class MovementView(BaseModel):
     occurred_at: datetime
     import_job_id: str | None
     import_row_number: int | None
+    project_id: str | None
+    project_code: str | None
+    project_name: str | None
+    bom_version_id: str | None
+    bom_version: str | None
+    bom_id: str | None
+    bom_code: str | None
+    bom_name: str | None
+    receipt_item_id: str | None
 
 
 class ReceiveRequest(BaseModel):
@@ -125,6 +134,8 @@ class IssueRequest(BaseModel):
     stock_item_id: str
     quantity: str = Field(min_length=1, max_length=64)
     reason: str | None = Field(default=None, max_length=500)
+    project_id: str | None = Field(default=None, max_length=36)
+    bom_version_id: str | None = Field(default=None, max_length=36)
 
 
 class TransferRequest(BaseModel):

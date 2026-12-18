@@ -20,6 +20,8 @@ from app.models import Category, ParameterDefinition, ParameterValue, Part
 from app.modules.import_export.schemas import ImportOptions  # noqa: F401
 from app.modules.inventory.service import InventoryService
 from app.modules.material.part_service import PartService
+from app.modules.project.service import ProjectService
+from app.modules.purchase.service import PurchaseService
 
 
 class ExportFile:
@@ -89,6 +91,14 @@ class ExportService:
             return self._export_stock(fmt, **filters)
         if resource == "movements":
             return self._export_movements(fmt, **filters)
+        if resource == "bom":
+            return self._export_bom(fmt, **filters)
+        if resource == "shortage":
+            return self._export_shortage(fmt, **filters)
+        if resource == "purchase-orders":
+            return self._export_purchase_orders(fmt, **filters)
+        if resource == "purchase-requests":
+            return self._export_purchase_requests(fmt, **filters)
         raise NotFoundError("Unknown export resource", code="export_resource_not_found")
 
     def _large_page(self) -> PageParams:
@@ -281,6 +291,10 @@ class ExportService:
             "reversal_of_id",
             "import_job_id",
             "import_row_number",
+            "project_code",
+            "bom_version",
+            "bom_code",
+            "receipt_item_id",
         ]
         rows = [
             [
@@ -303,7 +317,364 @@ class ExportService:
                 item.reversal_of_id or "",
                 item.import_job_id or "",
                 item.import_row_number if item.import_row_number is not None else "",
+                item.project_code or "",
+                item.bom_version or "",
+                item.bom_code or "",
+                item.receipt_item_id or "",
             ]
             for item in page.items
         ]
         return _build_export(headers, rows, fmt, "movements")
+
+    def _export_bom(self, fmt: str, *, bom_version_id: str) -> ExportFile:
+        version = ProjectService(self.db).get_version(bom_version_id)
+        headers = [
+            "bom_version_id",
+            "project_code",
+            "project_name",
+            "bom_code",
+            "bom_name",
+            "version",
+            "state",
+            "item_id",
+            "sort_order",
+            "designators",
+            "quantity",
+            "unit",
+            "quantity_scale",
+            "part_id",
+            "part_internal_code",
+            "part_name",
+            "part_manufacturer",
+            "part_mpn",
+            "part_base_unit",
+            "raw_internal_code",
+            "raw_manufacturer",
+            "raw_mpn",
+            "raw_name",
+            "raw_package",
+            "snapshot_json",
+        ]
+        rows: list[list[Any]] = []
+        for item in version.items:
+            part = item.part
+            rows.append(
+                [
+                    version.id,
+                    version.project_code,
+                    version.project_name,
+                    version.bom_code,
+                    version.bom_name,
+                    version.version,
+                    version.state,
+                    item.id,
+                    item.sort_order,
+                    item.designators or "",
+                    item.quantity,
+                    item.unit,
+                    item.quantity_scale,
+                    part.id if part else "",
+                    part.internal_code if part else "",
+                    part.name if part else "",
+                    (part.manufacturer_name if part else None) or "",
+                    (part.mpn if part else None) or "",
+                    (part.base_unit if part else None) or "",
+                    item.raw_internal_code or "",
+                    item.raw_manufacturer or "",
+                    item.raw_mpn or "",
+                    item.raw_name or "",
+                    item.raw_package or "",
+                    (
+                        json.dumps(
+                            item.snapshot.model_dump(mode="json"),
+                            ensure_ascii=False,
+                            sort_keys=True,
+                        )
+                        if item.snapshot is not None
+                        else ""
+                    ),
+                ]
+            )
+        return _build_export(headers, rows, fmt, "bom")
+
+    def _export_shortage(
+        self,
+        fmt: str,
+        *,
+        bom_version_id: str,
+        planned_quantity: int,
+    ) -> ExportFile:
+        shortage = ProjectService(self.db).get_shortage(bom_version_id, planned_quantity)
+        headers = [
+            "project_code",
+            "project_name",
+            "bom_code",
+            "bom_name",
+            "version",
+            "state",
+            "planned_quantity",
+            "calculated_at",
+            "row_type",
+            "part_id",
+            "part_internal_code",
+            "part_name",
+            "manufacturer",
+            "mpn",
+            "package",
+            "base_unit",
+            "quantity_scale",
+            "designators",
+            "raw_internal_code",
+            "raw_manufacturer",
+            "raw_mpn",
+            "raw_name",
+            "raw_package",
+            "line_quantity",
+            "line_unit",
+            "line_quantity_scale",
+            "per_unit_quantity",
+            "requirement",
+            "physical_stock",
+            "available_stock",
+            "in_transit",
+            "realtime_shortage",
+            "projected_shortage",
+            "reason",
+            "message",
+        ]
+        rows: list[list[Any]] = []
+        for part in shortage.parts:
+            rows.append(
+                [
+                    shortage.project_code,
+                    shortage.project_name,
+                    shortage.bom_code,
+                    shortage.bom_name,
+                    shortage.version,
+                    shortage.state,
+                    shortage.planned_quantity,
+                    shortage.calculated_at.isoformat(),
+                    "part",
+                    part.part_id,
+                    part.internal_code,
+                    part.name,
+                    part.manufacturer_name or "",
+                    part.mpn or "",
+                    part.package or "",
+                    part.base_unit,
+                    part.quantity_scale,
+                    "; ".join(part.designators),
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    part.per_unit_quantity,
+                    part.requirement,
+                    part.physical_stock,
+                    part.available_stock,
+                    part.in_transit,
+                    part.realtime_shortage,
+                    part.projected_shortage,
+                    "",
+                    "",
+                ]
+            )
+        for pending in shortage.pending:
+            rows.append(
+                [
+                    shortage.project_code,
+                    shortage.project_name,
+                    shortage.bom_code,
+                    shortage.bom_name,
+                    shortage.version,
+                    shortage.state,
+                    shortage.planned_quantity,
+                    shortage.calculated_at.isoformat(),
+                    "pending",
+                    pending.part_id or "",
+                    pending.part_internal_code or "",
+                    pending.part_name or "",
+                    "",
+                    "",
+                    "",
+                    pending.part_base_unit or "",
+                    pending.part_quantity_scale if pending.part_quantity_scale is not None else "",
+                    pending.designators or "",
+                    pending.raw_internal_code or "",
+                    pending.raw_manufacturer or "",
+                    pending.raw_mpn or "",
+                    pending.raw_name or "",
+                    pending.raw_package or "",
+                    pending.quantity,
+                    pending.unit,
+                    pending.quantity_scale,
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    pending.reason,
+                    pending.message,
+                ]
+            )
+        return _build_export(headers, rows, fmt, "shortage")
+
+    def _export_purchase_orders(self, fmt: str, **filters: Any) -> ExportFile:
+        service = PurchaseService(self.db)
+        page = service.list_orders(page=self._large_page(), **filters)
+        if page.total > len(page.items):
+            raise DomainValidationError(
+                "Purchase order export exceeds the supported single-file size",
+                code="export_too_large",
+            )
+        headers = [
+            "order_id",
+            "order_no",
+            "supplier_id",
+            "supplier_name",
+            "order_state",
+            "ordered_at",
+            "closed_at",
+            "cancelled_at",
+            "notes",
+            "item_id",
+            "sort_order",
+            "part_id",
+            "part_internal_code",
+            "part_name",
+            "supplier_part_id",
+            "supplier_sku",
+            "url",
+            "qty_ordered",
+            "qty_received",
+            "qty_cancelled",
+            "qty_pending",
+            "base_unit",
+            "quantity_scale",
+            "allocation_sources",
+            "request_ids",
+        ]
+        rows: list[list[Any]] = []
+        for summary in page.items:
+            detail = service.get_order(summary.id)
+            for item in detail.items:
+                source_json = json.dumps(
+                    [allocation.model_dump(mode="json") for allocation in item.allocations],
+                    ensure_ascii=False,
+                    sort_keys=True,
+                )
+                request_ids = sorted(
+                    {allocation.purchase_request_id for allocation in item.allocations}
+                )
+                rows.append(
+                    [
+                        detail.id,
+                        detail.order_no or "",
+                        detail.supplier_id,
+                        detail.supplier_name,
+                        detail.state,
+                        detail.ordered_at.isoformat() if detail.ordered_at else "",
+                        detail.closed_at.isoformat() if detail.closed_at else "",
+                        detail.cancelled_at.isoformat() if detail.cancelled_at else "",
+                        detail.notes or "",
+                        item.id,
+                        item.sort_order,
+                        item.part_id,
+                        item.part_internal_code,
+                        item.part_name,
+                        item.supplier_part_id or "",
+                        item.supplier_sku or "",
+                        item.url or "",
+                        item.qty_ordered,
+                        item.qty_received,
+                        item.qty_cancelled,
+                        item.qty_pending,
+                        item.part_base_unit,
+                        item.part_quantity_scale,
+                        source_json,
+                        "; ".join(request_ids),
+                    ]
+                )
+        return _build_export(headers, rows, fmt, "purchase-orders")
+
+    def _export_purchase_requests(self, fmt: str, **filters: Any) -> ExportFile:
+        service = PurchaseService(self.db)
+        page = service.list_requests(page=self._large_page(), **filters)
+        if page.total > len(page.items):
+            raise DomainValidationError(
+                "Purchase request export exceeds the supported single-file size",
+                code="export_too_large",
+            )
+        headers = [
+            "request_id",
+            "part_id",
+            "part_internal_code",
+            "part_name",
+            "base_unit",
+            "quantity_scale",
+            "source_type",
+            "state",
+            "source_demand_qty",
+            "requested_qty",
+            "allocated_qty",
+            "remaining_qty",
+            "project_id",
+            "project_code",
+            "project_name",
+            "bom_version_id",
+            "bom_version",
+            "bom_code",
+            "bom_name",
+            "planned_quantity",
+            "basis",
+            "notes",
+            "confirmed_at",
+            "cancelled_at",
+            "created_at",
+            "updated_at",
+            "source_ref_json",
+        ]
+        rows: list[list[Any]] = []
+        for item in page.items:
+            rows.append(
+                [
+                    item.id,
+                    item.part_id,
+                    item.part_internal_code,
+                    item.part_name,
+                    item.part_base_unit,
+                    item.part_quantity_scale,
+                    item.source_type,
+                    item.state,
+                    item.source_demand_qty,
+                    item.requested_qty,
+                    item.allocated_qty,
+                    item.remaining_qty,
+                    item.project_id or "",
+                    item.project_code or "",
+                    item.project_name or "",
+                    item.bom_version_id or "",
+                    item.bom_version or "",
+                    item.bom_code or "",
+                    item.bom_name or "",
+                    item.planned_quantity if item.planned_quantity is not None else "",
+                    item.basis or "",
+                    item.notes or "",
+                    item.confirmed_at.isoformat() if item.confirmed_at else "",
+                    item.cancelled_at.isoformat() if item.cancelled_at else "",
+                    item.created_at.isoformat(),
+                    item.updated_at.isoformat(),
+                    (
+                        json.dumps(item.source_ref, ensure_ascii=False, sort_keys=True)
+                        if item.source_ref is not None
+                        else ""
+                    ),
+                ]
+            )
+        return _build_export(headers, rows, fmt, "purchase-requests")

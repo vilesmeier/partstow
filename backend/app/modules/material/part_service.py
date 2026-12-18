@@ -23,6 +23,10 @@ from app.core.units import (
     parse_scaled_quantity,
 )
 from app.models import (
+    AlternativePart,
+    Bom,
+    BomItem,
+    BomVersion,
     Category,
     CodeSequence,
     Location,
@@ -31,6 +35,10 @@ from app.models import (
     ParameterValue,
     Part,
     PartAttachment,
+    Project,
+    PurchaseItem,
+    PurchaseOrder,
+    PurchaseRequest,
     StockItem,
     StockLot,
     Supplier,
@@ -49,6 +57,10 @@ from app.modules.category.service import (
 from app.modules.inventory.domain import stock_status
 from app.modules.inventory.service import part_stock_quantities
 from app.modules.material.schemas import (
+    AlternativePartCreate,
+    AlternativePartTargetView,
+    AlternativePartUpdate,
+    AlternativePartView,
     BulkEditCommitResult,
     BulkEditItemView,
     BulkEditPreview,
@@ -58,6 +70,8 @@ from app.modules.material.schemas import (
     PartCreate,
     PartDetail,
     PartParameterValueView,
+    PartProjectReferenceView,
+    PartPurchaseHistoryView,
     PartRead,
     PartRevisionRequest,
     PartUpdate,
@@ -79,6 +93,7 @@ from app.modules.material.service import (
     _validate_integer_unit,
     normalize_mpn,
 )
+from app.modules.purchase.availability import in_transit_quantities
 
 
 def _decimal_input(value: str, field: str) -> Decimal:
@@ -89,6 +104,29 @@ def _decimal_input(value: str, field: str) -> Decimal:
     if not decimal_value.is_finite():
         raise DomainValidationError(f"{field} must be a finite decimal")
     return decimal_value
+
+
+def _alternative_view(row: AlternativePart) -> AlternativePartView:
+    target = row.alternative
+    return AlternativePartView(
+        id=row.id,
+        part_id=row.part_id,
+        alternative_part_id=row.alternative_part_id,
+        alternative=AlternativePartTargetView(
+            id=target.id,
+            internal_code=target.internal_code,
+            name=target.name,
+            manufacturer_name=target.manufacturer.name if target.manufacturer else None,
+            mpn=target.mpn,
+            package=target.package,
+            base_unit=target.base_unit,
+            quantity_scale=target.quantity_scale,
+            status=target.status,
+        ),
+        note=row.note,
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+    )
 
 
 def _stock_subqueries():
@@ -121,6 +159,7 @@ def _part_read(
     part: Part,
     available: int,
     physical: int,
+    in_transit: int,
     category_paths: dict[str, list[str]],
 ) -> PartRead:
     return PartRead(
@@ -146,6 +185,7 @@ def _part_read(
         tags=sorted(tag.name for tag in part.tags),
         available_stock=format_scaled(available, part.quantity_scale),
         physical_stock=format_scaled(physical, part.quantity_scale),
+        in_transit=format_scaled(in_transit, part.quantity_scale),
         stock_status=stock_status(available, part.min_stock),
         created_at=part.created_at,
         updated_at=part.updated_at,
@@ -185,9 +225,10 @@ class PartService:
     def _part_detail(self, session: Session, part: Part) -> PartDetail:
         quantities = part_stock_quantities(session, [part.id])
         available, physical = quantities.get(part.id, (0, 0))
+        in_transit = in_transit_quantities(session, [part.id]).get(part.id, 0)
         chain = category_ancestor_chain(session, part.category_id)
         category_paths = {part.category_id: [category.name for category in chain]}
-        read = _part_read(part, available, physical, category_paths)
+        read = _part_read(part, available, physical, in_transit, category_paths)
         values_by_definition = {value.definition_id: value for value in part.parameter_values}
         values_by_key: dict[str, ParameterValue] = {}
         for value in part.parameter_values:
@@ -234,6 +275,75 @@ class PartService:
             (_supplier_part_view(row) for row in part.supplier_parts),
             key=lambda row: (row.supplier_name.casefold(), row.sku.casefold()),
         )
+        reference_rows = session.execute(
+            select(BomItem, BomVersion, Bom, Project)
+            .join(BomVersion, BomVersion.id == BomItem.bom_version_id)
+            .join(Bom, Bom.id == BomVersion.bom_id)
+            .join(Project, Project.id == Bom.project_id)
+            .where(BomItem.part_id == part.id)
+            .order_by(Project.code, Bom.code, BomVersion.version, BomItem.sort_order, BomItem.id)
+            .limit(50)
+        ).all()
+        project_references = [
+            PartProjectReferenceView(
+                project_id=project.id,
+                project_code=project.code,
+                project_name=project.name,
+                bom_id=bom.id,
+                bom_code=bom.code,
+                bom_name=bom.name,
+                bom_version_id=version.id,
+                version=version.version,
+                state=version.state,
+                bom_item_id=item.id,
+                designators=item.designators,
+                quantity=format_scaled(item.quantity, item.quantity_scale),
+                quantity_scale=item.quantity_scale,
+                unit=item.unit,
+                sort_order=item.sort_order,
+            )
+            for item, version, bom, project in reference_rows
+        ]
+        purchase_rows = session.execute(
+            select(PurchaseItem, PurchaseOrder, Supplier, SupplierPart)
+            .join(PurchaseOrder, PurchaseOrder.id == PurchaseItem.purchase_order_id)
+            .join(Supplier, Supplier.id == PurchaseOrder.supplier_id)
+            .outerjoin(SupplierPart, SupplierPart.id == PurchaseItem.supplier_part_id)
+            .where(PurchaseItem.part_id == part.id)
+            .order_by(
+                PurchaseOrder.created_at.desc(),
+                PurchaseOrder.id.desc(),
+                PurchaseItem.sort_order,
+            )
+            .limit(20)
+        ).all()
+        purchase_history = [
+            PartPurchaseHistoryView(
+                order_id=order.id,
+                order_no=order.order_no,
+                supplier_id=supplier.id,
+                supplier_name=supplier.name,
+                order_state=order.state,
+                ordered_at=order.ordered_at,
+                closed_at=order.closed_at,
+                cancelled_at=order.cancelled_at,
+                item_id=item.id,
+                supplier_part_id=item.supplier_part_id,
+                supplier_sku=supplier_part.sku if supplier_part else None,
+                url=item.url,
+                qty_ordered=format_scaled(item.qty_ordered, part.quantity_scale),
+                qty_received=format_scaled(item.qty_received, part.quantity_scale),
+                qty_cancelled=format_scaled(item.qty_cancelled, part.quantity_scale),
+                qty_pending=format_scaled(
+                    item.qty_ordered - item.qty_cancelled - item.qty_received,
+                    part.quantity_scale,
+                ),
+                unit=part.base_unit,
+                quantity_scale=part.quantity_scale,
+                created_at=item.created_at,
+            )
+            for item, order, supplier, supplier_part in purchase_rows
+        ]
         return PartDetail(
             **read.model_dump(),
             description=part.description,
@@ -245,6 +355,8 @@ class PartService:
                 part.mpn_normalized,
                 exclude_part_id=part.id,
             ),
+            project_references=project_references,
+            purchase_history=purchase_history,
         )
 
     def _duplicate_candidates(
@@ -496,8 +608,15 @@ class PartService:
                 category.id: category for category in session.scalars(select(Category)).all()
             }
             paths = _category_paths(categories)
+            transit = in_transit_quantities(session, [part.id for part, _, _ in rows])
             items = [
-                _part_read(part, int(available), int(physical), paths)
+                _part_read(
+                    part,
+                    int(available),
+                    int(physical),
+                    transit.get(part.id, 0),
+                    paths,
+                )
                 for part, available, physical in rows
             ]
             return make_page(items, total, page.page, page.page_size)
@@ -698,6 +817,16 @@ class PartService:
                     raise ConflictError(
                         "part_has_stock_history",
                         "Base unit and quantity scale cannot change after stock history exists",
+                    )
+                has_purchase_history = session.scalar(
+                    select(PurchaseRequest.id).where(PurchaseRequest.part_id == part.id).limit(1)
+                ) or session.scalar(
+                    select(PurchaseItem.id).where(PurchaseItem.part_id == part.id).limit(1)
+                )
+                if has_purchase_history:
+                    raise ConflictError(
+                        "part_has_purchase_history",
+                        "Base unit and quantity scale cannot change after purchase history exists",
                     )
                 if (
                     new_base_unit != part.base_unit
@@ -913,12 +1042,40 @@ class PartService:
                     .where(PartAttachment.part_id == part.id)
                 )
                 or 0,
+                "bom_items": session.scalar(
+                    select(func.count()).select_from(BomItem).where(BomItem.part_id == part.id)
+                )
+                or 0,
+                "purchase_requests": session.scalar(
+                    select(func.count())
+                    .select_from(PurchaseRequest)
+                    .where(PurchaseRequest.part_id == part.id)
+                )
+                or 0,
+                "purchase_items": session.scalar(
+                    select(func.count())
+                    .select_from(PurchaseItem)
+                    .where(PurchaseItem.part_id == part.id)
+                )
+                or 0,
+                "alternative_links": session.scalar(
+                    select(func.count())
+                    .select_from(AlternativePart)
+                    .where(
+                        or_(
+                            AlternativePart.part_id == part.id,
+                            AlternativePart.alternative_part_id == part.id,
+                        )
+                    )
+                )
+                or 0,
             }
             active_refs = {key: value for key, value in references.items() if value}
             if active_refs:
                 raise ConflictError(
                     "part_in_use",
-                    "Parts with stock, supplier channels, or attachments cannot be deleted",
+                    "Parts with stock, supplier channels, attachments, BOM/purchase history, "
+                    "or alternative links cannot be deleted",
                     details=active_refs,
                 )
             record_audit(
@@ -1061,6 +1218,13 @@ class PartService:
     ) -> None:
         def operation(session: Session) -> None:
             row = self._load_supplier_part(session, part_id, supplier_part_id)
+            if session.scalar(
+                select(PurchaseItem.id).where(PurchaseItem.supplier_part_id == row.id).limit(1)
+            ):
+                raise ConflictError(
+                    "supplier_part_in_use",
+                    "Supplier channels referenced by purchase orders cannot be deleted",
+                )
             record_audit(
                 session,
                 ctx,
@@ -1089,6 +1253,144 @@ class PartService:
         if row is None:
             raise NotFoundError("Supplier channel not found", code="supplier_part_not_found")
         return row
+
+    # ------------------------------------------------------------------ alternatives
+    def _load_alternative(
+        self, session: Session, part_id: str, alternative_id: str
+    ) -> AlternativePart:
+        row = session.scalar(
+            select(AlternativePart)
+            .where(
+                AlternativePart.id == alternative_id,
+                AlternativePart.part_id == part_id,
+            )
+            .options(selectinload(AlternativePart.alternative).joinedload(Part.manufacturer))
+        )
+        if row is None:
+            raise NotFoundError(
+                "Alternative part link not found", code="alternative_part_not_found"
+            )
+        return row
+
+    def list_alternatives(self, part_id: str) -> list[AlternativePartView]:
+        with self.db.session() as session:
+            if session.get(Part, part_id) is None:
+                raise NotFoundError("Part not found", code="part_not_found")
+            rows = session.scalars(
+                select(AlternativePart)
+                .where(AlternativePart.part_id == part_id)
+                .options(selectinload(AlternativePart.alternative).joinedload(Part.manufacturer))
+            ).all()
+            views = [_alternative_view(row) for row in rows]
+            return sorted(
+                views,
+                key=lambda view: (
+                    view.alternative.internal_code.casefold(),
+                    view.id,
+                ),
+            )
+
+    def add_alternative(
+        self, ctx: ServiceContext, part_id: str, payload: AlternativePartCreate
+    ) -> AlternativePartView:
+        note = _clean_text(payload.note, "note", 2000)
+
+        def operation(session: Session) -> AlternativePartView:
+            part = session.get(Part, part_id)
+            if part is None:
+                raise NotFoundError("Part not found", code="part_not_found")
+            if part.status == "archived":
+                raise ConflictError("part_archived", "Restore an archived part before editing it")
+            target = session.get(Part, payload.alternative_part_id)
+            if target is None:
+                raise NotFoundError("Alternative part not found", code="part_not_found")
+            if target.status == "archived":
+                raise DomainValidationError(
+                    "Archived parts cannot be added as alternatives",
+                    code="part_archived",
+                )
+            if target.id == part.id:
+                raise DomainValidationError(
+                    "A part cannot be its own alternative",
+                    code="alternative_self_reference",
+                )
+            if session.scalar(
+                select(AlternativePart.id).where(
+                    AlternativePart.part_id == part.id,
+                    AlternativePart.alternative_part_id == target.id,
+                )
+            ):
+                raise ConflictError(
+                    "alternative_exists",
+                    "This alternative already exists for the part",
+                )
+            row = AlternativePart(
+                part_id=part.id,
+                alternative_part_id=target.id,
+                note=note,
+                alternative=target,
+            )
+            session.add(row)
+            _flush(session)
+            record_audit(
+                session,
+                ctx,
+                action="alternative_part.create",
+                target_type="alternative_part",
+                target_id=row.id,
+                summary=f"Linked alternative {target.internal_code} to {part.internal_code}",
+                details={"part_id": part.id, "alternative_part_id": target.id},
+            )
+            return _alternative_view(row)
+
+        return self.db.run_write(operation)
+
+    def update_alternative(
+        self,
+        ctx: ServiceContext,
+        part_id: str,
+        alternative_id: str,
+        payload: AlternativePartUpdate,
+    ) -> AlternativePartView:
+        fields = payload.model_fields_set
+        if not fields:
+            with self.db.session() as session:
+                return _alternative_view(self._load_alternative(session, part_id, alternative_id))
+
+        def operation(session: Session) -> AlternativePartView:
+            row = self._load_alternative(session, part_id, alternative_id)
+            if "note" in fields:
+                row.note = _clean_text(payload.note, "note", 2000)
+            record_audit(
+                session,
+                ctx,
+                action="alternative_part.update",
+                target_type="alternative_part",
+                target_id=row.id,
+                summary="Updated alternative part link",
+                details={"part_id": part_id, "changed": sorted(fields)},
+            )
+            _flush(session)
+            return _alternative_view(row)
+
+        return self.db.run_write(operation)
+
+    def delete_alternative(self, ctx: ServiceContext, part_id: str, alternative_id: str) -> None:
+        def operation(session: Session) -> None:
+            row = self._load_alternative(session, part_id, alternative_id)
+            record_audit(
+                session,
+                ctx,
+                action="alternative_part.delete",
+                target_type="alternative_part",
+                target_id=row.id,
+                summary="Removed alternative part link",
+                details={"part_id": part_id, "alternative_part_id": row.alternative_part_id},
+            )
+            session.delete(row)
+            _flush(session)
+
+        self.db.run_write(operation)
 
     # ------------------------------------------------------------------ bulk edit
     def bulk_preview(self, payload: BulkEditRequest) -> BulkEditPreview:

@@ -1,6 +1,6 @@
 # PartStow — 部署与运行
 
-> 状态：V0.1.0 已提供 Dockerfile、SQLite Compose 与 PostgreSQL Compose。当前开发环境无法访问 Docker 守护进程，**镜像构建与容器启动尚未实际验证**；正式镜像也尚未发布。真实 Authelia 4.39.28 已在独立 TLS 实例验证登录/退出/映射，OpenResty/1Panel 与 Docker 的组合拓扑未联调。以下命令是交付配置的使用说明，首次部署必须在目标主机上实测并把结果记录到发布记录中。
+> 状态：V0.2.0 Workflow 已在开发树实现，Dockerfile、SQLite Compose 与 PostgreSQL Compose 配置已更新为 `partstow:0.2.0-dev` 本地开发标签。当前开发环境无法访问 Docker 守护进程，**镜像构建与容器启动尚未实际验证**；正式镜像也尚未发布。真实 Authelia 4.39.28 已在独立 TLS 实例验证登录/退出/映射，OpenResty/1Panel 与 Docker 的组合拓扑未联调。以下命令是交付配置的使用说明，首次部署必须在目标主机上实测并把结果记录到发布记录中。
 
 ## 1. 交付形态
 
@@ -101,17 +101,18 @@ postgresql+psycopg://partstow:<password>@db:5432/partstow
 
 ## 7. 升级与回滚
 
-1. 先读取新版本 CHANGELOG 与 migration 摘要。
+1. 先读取新版本 CHANGELOG 与 migration 摘要。V0.1.0 到 V0.2.0 的 schema head 从 `372e7769954c` 升级到 `f93d81d608cb`，新增项目、BOM、采购、收货、分配表，扩展 `alternative_parts` 与 `stock_movements`，并允许 BOM 导入任务类型；迁移保留 V0.1.0 数据。
 2. 停止写入（最佳方式是停止应用容器），按 [backup.md](backup.md) 生成并校验备份，并把备份文件复制出容器或卷。
 3. 记录当前镜像/版本、数据库类型和 schema revision。
-4. 拉取/构建固定版本镜像并启动；入口自动迁移。不要在多个应用进程同时运行 migration。
+4. 拉取/构建固定版本镜像并启动；入口自动迁移。不要在多个应用进程同时运行 migration。若已在 GitHub 创建 `v*` Release，可由 `.github/workflows/docker-publish.yml` 构建并推送 `ghcr.io/<owner>/<repo>:<tag>`；该流水线尚未在真实 Release 上验证，未发布时仍可本地构建。
 5. 验证 health、登录、物料/库存查询和一个受控的写入流程。
-6. 若启动或数据校验失败，停止写入并按备份恢复到上一版本；跨版本备份恢复须确认版本兼容性，当前恢复 CLI 要求备份 `app_version` 与当前软件一致。
+6. 若启动或数据校验失败，停止写入并按备份恢复到上一版本；跨版本备份恢复须确认版本兼容性，当前恢复 CLI 要求备份 `app_version` 与当前软件一致。V0.1.0 的备份应由 V0.1.0 软件恢复后再升级，不能用 V0.2.0 软件直接恢复。
 
 ## 8. 当前环境未验证项
 
 - `docker build` 与 Compose 启动：开发环境无 Docker socket 权限，未执行。
 - 真实镜像的安全扫描、Trivy/Docker Scout 类检查：未执行。
+- Gitea→GitHub 镜像、GitHub Release→GHCR 与 GitHub Pages 发布 workflow：文件已配置，尚未在真实 GitHub 上运行；首次运行结果需补记。
 - 真实 Authelia 4.39.28 的登录、退出、映射与拒绝路径已在独立 TLS 实例验证；OpenResty/1Panel 与 Docker 的组合拓扑尚未联调。
 - PostgreSQL 模式下 `pg_dump`/`pg_restore`：自动化测试使用 pgserver 提供的 16.2 客户端已验证备份恢复；生产目标服务器版本兼容性仍需核对，镜像安装的 `postgresql-client` 版本以构建基础镜像为准。
 

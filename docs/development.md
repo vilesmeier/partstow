@@ -1,6 +1,6 @@
 # PartStow — 开发指南
 
-> 状态：V0.1.0 开发基线已实现。本文命令已在本地环境中验证（除特别标注外）；Docker 构建因当前开发环境无法访问 Docker 守护进程而未实际执行；OIDC 已用真实 Authelia 4.39.28 独立 TLS 实例验证，Docker/反向代理组合仍待验证。
+> 状态：V0.2.0 Workflow 已在开发树实现，尚未创建 tag 或正式发布。本文命令已在本地环境中验证（除特别标注外）；Docker 构建因当前开发环境无法访问 Docker 守护进程而未实际执行；OIDC 已用真实 Authelia 4.39.28 独立 TLS 实例验证，Docker/反向代理组合仍待验证。
 
 ## 1. 技术栈及版本
 
@@ -26,6 +26,8 @@ partstow/
 │   │   │   ├── category/        # 分类树、参数模板与继承、单位校验
 │   │   │   ├── material/        # 物料、制造商、供应商、渠道、标签、批量编辑
 │   │   │   ├── inventory/       # 库位、批次、结存、流水与库存事务
+│   │   │   ├── project/         # 项目、版本化 BOM、缺料与快照
+│   │   │   ├── purchase/        # 采购需求、订单、分配与分批收货
 │   │   │   ├── attachment/      # 本地文件与外链
 │   │   │   ├── import_export/   # CSV/XLSX 导入任务与导出
 │   │   │   └── report/          # 全局搜索与仪表盘读模型
@@ -42,7 +44,8 @@ partstow/
 ├── compose.postgres.yaml        # 可选 PostgreSQL
 ├── .env.example
 ├── mkdocs.yml
-└── .github/workflows/ci.yml、.gitea/workflows/ci.yml
+├── .github/workflows/       # ci.yml、docker-publish.yml、mkdocs-pages.yml
+└── .gitea/workflows/        # ci.yml、mirror_push.yml
 ```
 
 ## 3. 本地开发准备
@@ -124,9 +127,9 @@ cd backend
 # PostgreSQL 全套测试（自动使用嵌入式 PostgreSQL）
 .venv/bin/pytest -q --db=postgres
 
-# 仅迁移测试
-.venv/bin/pytest tests/test_migrations.py -q
-.venv/bin/pytest tests/test_migrations.py -q --db=postgres
+# 迁移测试：空库升降级、真实 V0.1.0 schema 非空数据升级
+.venv/bin/pytest tests/test_migrations.py tests/test_workflow_migrations.py -q
+.venv/bin/pytest tests/test_migrations.py tests/test_workflow_migrations.py -q --db=postgres
 
 # 前端构建与测试
 npm run build --prefix frontend
@@ -139,15 +142,17 @@ E2E_USERNAME=admin E2E_PASSWORD='your-local-password' \
   PLAYWRIGHT_BASE_URL=http://127.0.0.1:5173 npx playwright test
 
 # 容器构建（需要可用的 Docker 守护进程；本开发环境未验证）
-docker build -t partstow:0.1.0-dev .
+docker build -t partstow:0.2.0-dev .
 ```
 
 测试中使用的数据库是临时 SQLite 文件或嵌入式 PostgreSQL，不会连接生产库。未执行的检查必须在任务或 PR 中明确写出，不得将“未执行”写成“通过”。
 
+`e2e/workflow.spec.ts` 需要 Admin 或 Editor 账号（`material.edit`、`inventory.write`、`bom.write`、`purchase.write`）。测试通过真实 API 建立唯一测试数据，再通过浏览器完成主流程；同一 spec 同时包含桌面与 360px 移动端用例。`e2e/smoke.spec.ts` 保留未登录/OIDC 错误/本地登录基线。
+
 ## 5. 数据库与迁移规则
 
 - 表结构由 SQLAlchemy 模型定义，Alembic 迁移是唯一的结构变更入口。
-- 当前迁移版本：`372e7769954c`（初始 schema `5ed94d6ba401` + 幂等键表）。
+- 当前迁移版本：`f93d81d608cb`（V0.1.0 schema `372e7769954c` + V0.2.0 项目/BOM/采购工作流 schema）。
 - 修改模型后必须生成迁移并在 SQLite、PostgreSQL 上执行升级测试；如涉及降级，附降级说明。
 - 初始迁移内置角色（Admin、Editor、Operator、Viewer）与物料内部编号序列 `part`。
 - 数量使用 `BIGINT` 标度整数；API 使用十进制字符串，禁止二进制浮点。
@@ -168,7 +173,7 @@ docker build -t partstow:0.1.0-dev .
 | pytest / ruff | 测试与静态检查 | 锁定在本地/CI 环境 |
 | Vue / Vue Router / Pinia / Naive UI | SPA、路由、状态、组件 | 前端组件与状态管理 |
 | Vite / Vue / TypeScript 工具链 | 构建与类型检查 | Node 24；生产由后端同源提供静态资源 |
-| Vitest / Playwright | 前端单元与 E2E | `frontend/e2e/smoke.spec.ts` 覆盖未登录跳转、OIDC 错误提示和本地登录到仪表盘；浏览器与系统库需按环境安装 |
+| Vitest / Playwright | 前端单元与 E2E | 冒烟用例覆盖未登录跳转、OIDC 错误提示和本地登录；Workflow E2E 覆盖完整项目/BOM/采购/收货/领用流程；浏览器与系统库需按环境安装 |
 | MkDocs Material（仅文档） | 文档站点 | 通过 `backend[docs]` 安装；不进入生产镜像 |
 
 所有 Python 直接、测试与文档依赖在 `backend/pyproject.toml` 中固定精确版本，运行时传递依赖在 `backend/requirements.lock` 锁定；前端依赖在 `package-lock.json` 锁定。依赖漏洞扫描（如 `pip-audit`/`npm audit`）尚未作为本版本验证门禁执行，发布前应加入并记录结果。开源许可证仍待项目所有者确定。
@@ -181,9 +186,21 @@ docker build -t partstow:0.1.0-dev .
 2. SQLite 测试；
 3. PostgreSQL 测试（通过 `pgserver` 自动运行）；
 4. 前端构建与 Vitest；
-5. GitHub 流水线额外构建单容器镜像并通过 Playwright 运行 E2E 冒烟（自建 SQLite 数据库与本地 E2E 账号，不使用真实密钥）；Gitea 流水线当前执行后端与前端构建/单元测试。
+5. GitHub 流水线额外构建单容器镜像并通过 Playwright 运行 E2E（自建 SQLite 数据库与本地 E2E 账号，不使用真实密钥）；Gitea 流水线当前执行后端与前端构建/单元测试。
 
-CI 中不包含真实 IdP、生产数据库或密钥。正式发布、tag 与镜像推送仍需维护者批准并完成发布门禁。
+测试 CI 中不包含真实 IdP、生产数据库或密钥；发布 workflow 使用仓库 Secrets（如 `MIRROR_TOKEN`）和平台自动令牌，不在仓库中保存真实凭据。正式发布、tag 与镜像推送仍需维护者批准并完成发布门禁。
+
+### GitHub 镜像、GHCR 与 GitHub Pages 发布
+
+仓库另有三个发布型 workflow；它们都带有服务器地址判断，不会在错误平台执行：
+
+- `.gitea/workflows/mirror_push.yml`：由 Gitea Actions 执行，把分支、标签和 Git LFS 对象镜像到 GitHub。需要仓库变量 `MIRROR_REPO`（`owner/repo`）和 Gitea 用户级（或组织级）Actions Secret `MIRROR_TOKEN`（GitHub PAT，对目标仓库具有 Contents 读写权限；由于镜像包含 `.github/workflows`，还需 Workflows 读写权限，经典 PAT 对应 `repo` + `workflow` scope；不要在仓库级用同名密钥覆盖共享 Secret）；源端读取使用 Gitea 自动提供的 `GITEA_TOKEN`。运行器需要安装 `git-lfs`，目标仓库分支保护须允许该 token 强推。该任务会强推并清理 GitHub 上仅存在的分支/标签，不创建 GitHub Release。
+- `.github/workflows/docker-publish.yml`：仅在 GitHub 上由 `release: published` 触发；要求 Release tag 以 `v` 开头，使用 `GITHUB_TOKEN` 登录 GHCR。把 `ghcr.io/<owner>/<repo>` 推送为 Release tag，稳定版额外推送 `latest`（预发布不加）。第一次发布需要维护者在 GitHub 上手动创建 Release；Gitea 侧的镜像 workflow 不创建 Release。
+- `.github/workflows/mkdocs-pages.yml`：仅在 GitHub 上执行。PR 只运行 `mkdocs build --strict` 校验；push 到 `main`（且 docs、`mkdocs.yml`、文档依赖或本工作流变更）或 `main` 上的手动运行会部署到 GitHub Pages。首次使用需在 GitHub 仓库 Settings → Pages → Source 选择 “GitHub Actions”。workflow 会把 `MKDOCS_SITE_URL` 注入构建，默认推导为 `https://<owner>.github.io/<repo>/`；自定义域名或用户站点可设置仓库变量 `PAGES_SITE_URL` 覆盖。`mkdocs.yml` 通过 `!ENV` 读取该地址并生成 sitemap。
+
+当前 `mkdocs.yml` 将 `docs/superpowers/plans/` 中的 V0.1.0/V0.2.0 实施计划纳入导航；GitHub Pages 会发布这些计划页面。如果这些内容应保持内部使用，需要另行调整导航、`docs/index.md` 和 Pages workflow 的校验规则。
+
+这些发布 workflow 尚未在真实 Gitea→GitHub 推送、GitHub Release/GHCR 或 GitHub Pages 上执行验证；本地只验证了 Python 版本、文档严格构建和 workflow 脚本语法。正式使用前应先在 GitHub 仓库完成 Pages、Release 和 Actions 权限设置，再记录首次运行结果。
 
 ## 8. 已知限制（当前开发树）
 
@@ -191,8 +208,10 @@ CI 中不包含真实 IdP、生产数据库或密钥。正式发布、tag 与镜
 - Docker 镜像构建在本开发环境未执行；Compose 配置需要按真实环境验证。
 - OIDC 已用测试 IdP 自动化验证协议/错误路径，并用真实 Authelia 4.39.28 验证登录、退出、映射、拒绝和本地管理员回退；尚未与 Docker/OpenResty/1Panel 生产拓扑组合联调。
 - 物料导入在创建模式支持通过 `param:<key>` 映射动态参数值，更新模式不修改动态参数；分类/基础单位/quantity_scale 的导入修改不支持，仍需人工编辑。
-- 附件安全预览属于 V0.2.0，本版本只提供授权下载。
-- 仓库内 Playwright 自动化基线是 4 个冒烟用例；补充浏览器流程验证已执行但脚本尚未全部固化为仓库用例。
+- 采购收货流水不能通过通用库存冲销接口更正；独立采购收货冲销/更正流程尚未实现。
+- 合并采购需求在预览确认后直接生成 `ordered` 订单；手工独立订单使用可编辑草稿。订单已下单后的数量变化必须走审计调整接口。
+- Docker 镜像与 Compose/反向代理组合仍未在本开发环境验证；Docker 构建命令只作为交付配置说明。
+- 仓库内 Playwright 自动化基线包含冒烟用例和 Workflow 流程；补充浏览器流程与移动端验证以实际测试运行记录为准。
 - 性能目标（N-01～N-09）尚未进行正式压测与记录。
 
 参见 [api.md](api.md)、[configuration.md](configuration.md)、[backup.md](backup.md) 与 [ROADMAP.md](ROADMAP.md)。
