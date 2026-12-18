@@ -1,0 +1,107 @@
+# 将 Gitea 的分支、标签和 Git LFS 对象镜像到 GitHub。
+#
+# 仅放在 .gitea/workflows 中，由 Gitea Actions 执行；GitHub 侧不运行此任务。
+# 需要提前配置：
+#   - 仓库变量 MIRROR_REPO：GitHub 目标仓库 owner/repo
+#   - Gitea 用户级（或组织级）Actions Secret MIRROR_TOKEN：GitHub PAT，
+#     至少具有 Contents 与 Workflows 写权限；不要在仓库级用同名密钥覆盖
+#   - GITEA_TOKEN 是 Gitea 自动提供的 job token，无需手动创建同名密钥
+#   - 运行器必须安装 git-lfs
+#
+# 本工作流只同步引用，不创建 GitHub Release。fork 无法镜像；请勿在 GitHub
+# 目标仓库保留仅属于 GitHub 的长期分支或标签，因为推送会原子强推并清理它们。
+name: Mirror to GitHub
+
+on:
+  push:
+  create:
+  delete:
+  workflow_dispatch:
+
+concurrency:
+  group: mirror-to-github
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  mirror:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Mirror branches, tags, and LFS objects
+        shell: bash
+        env:
+          SOURCE_SERVER: ${{ gitea.server_url }}
+          SOURCE_REPO: ${{ gitea.repository }}
+          SOURCE_USER: ${{ gitea.repository_owner }}
+          SOURCE_TOKEN: ${{ secrets.GITEA_TOKEN }}
+          MIRROR_REPO: ${{ vars.MIRROR_REPO }}
+          MIRROR_TOKEN: ${{ secrets.MIRROR_TOKEN }}
+        run: |
+          set -euo pipefail
+          : "${SOURCE_SERVER:?Gitea server URL is required}"
+          : "${SOURCE_REPO:?Gitea repository is required}"
+          : "${SOURCE_USER:?Gitea repository owner is required}"
+          : "${SOURCE_TOKEN:?Gitea job token is required}"
+          : "${MIRROR_REPO:?Set the MIRROR_REPO Actions variable}"
+          : "${MIRROR_TOKEN:?Set the MIRROR_TOKEN Actions secret}"
+
+          if [[ ! "$MIRROR_REPO" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ || "$MIRROR_REPO" == *.git ]]; then
+            echo 'MIRROR_REPO must be owner/repo, without a URL or .git suffix.' >&2
+            exit 1
+          fi
+          if ! git lfs version >/dev/null; then
+            echo 'Install Git LFS on the runner before running this workflow.' >&2
+            exit 1
+          fi
+
+          source_url="${SOURCE_SERVER%/}/${SOURCE_REPO}.git"
+          target_url="https://github.com/${MIRROR_REPO}.git"
+          umask 077
+          workdir="$(mktemp -d)"
+          trap 'rm -rf -- "$workdir"' EXIT
+
+          cat > "$workdir/askpass.sh" <<'ASKPASS'
+          #!/bin/sh
+          case "$1" in
+            *Username*) printf '%s\n' "$GIT_AUTH_USER" ;;
+            *Password*) printf '%s\n' "$GIT_AUTH_TOKEN" ;;
+            *) exit 1 ;;
+          esac
+          ASKPASS
+          chmod 700 "$workdir/askpass.sh"
+          export GIT_ASKPASS="$workdir/askpass.sh" GIT_TERMINAL_PROMPT=0 LC_ALL=C
+
+          git init --bare --quiet "$workdir/repo.git"
+          cd "$workdir/repo.git"
+          git remote add origin "$source_url"
+          git remote add github "$target_url"
+          git config remote.origin.lfsurl "$source_url/info/lfs"
+          git config remote.github.lfsurl "$target_url/info/lfs"
+          git config remote.github.lfspushurl "$target_url/info/lfs"
+          git config "lfs.${target_url}/info/lfs.locksverify" false
+
+          export GIT_AUTH_USER="$SOURCE_USER" GIT_AUTH_TOKEN="$SOURCE_TOKEN"
+          echo 'Fetching Git branches and tags from Gitea'
+          git -c credential.helper= fetch --no-tags origin \
+            '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*'
+          if ! git show-ref --heads --quiet; then
+            echo 'The source has no branches. Refusing to prune the GitHub mirror.' >&2
+            exit 1
+          fi
+          echo 'Fetching Git LFS objects from Gitea'
+          git -c credential.helper= lfs fetch --all origin
+
+          export GIT_AUTH_USER=x-access-token GIT_AUTH_TOKEN="$MIRROR_TOKEN"
+          # The runner can reach GitHub directly. Keep existing proxy exclusions.
+          no_proxy="${no_proxy:+$no_proxy,}${NO_PROXY:+$NO_PROXY,}github.com"
+          export no_proxy NO_PROXY="$no_proxy"
+          echo 'Using a direct connection for github.com'
+          echo 'Pushing Git LFS objects to GitHub'
+          git -c credential.helper= lfs push --all github
+          # Only mirror branches and tags. GitHub-only branches and tags are pruned.
+          echo 'Pushing Git branches and tags to GitHub over HTTP/1.1'
+          git -c credential.helper= -c http.version=HTTP/1.1 push --atomic --force --prune github \
+            'refs/heads/*:refs/heads/*' 'refs/tags/*:refs/tags/*'

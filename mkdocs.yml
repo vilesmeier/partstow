@@ -1,4 +1,6 @@
 site_name: PartStow
+# GitHub Pages workflow injects the absolute URL; local builds may leave it empty.
+site_url: !ENV [MKDOCS_SITE_URL, '']
 docs_dir: docs
 theme:
   name: material
