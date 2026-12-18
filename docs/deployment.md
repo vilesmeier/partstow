@@ -1,6 +1,6 @@
 # PartStow — 部署与运行
 
-> 状态：V0.2.0 Workflow 已在开发树实现，Dockerfile、SQLite Compose 与 PostgreSQL Compose 配置已更新为 `partstow:0.2.0-dev` 本地开发标签。当前开发环境无法访问 Docker 守护进程，**镜像构建与容器启动尚未实际验证**；正式镜像也尚未发布。真实 Authelia 4.39.28 已在独立 TLS 实例验证登录/退出/映射，OpenResty/1Panel 与 Docker 的组合拓扑未联调。以下命令是交付配置的使用说明，首次部署必须在目标主机上实测并把结果记录到发布记录中。
+> 状态：V1.0.0 Stable 已在开发树实现，Dockerfile、SQLite Compose 与 PostgreSQL Compose 配置已更新为 `partstow:1.0.0` 本地标签。当前开发环境无法访问 Docker 守护进程，**镜像构建与容器启动尚未实际验证**；正式镜像也尚未发布。`compose.yaml` 与 `compose.postgres.yaml` 已通过 `docker compose config -q`（使用临时环境变量）。真实 Authelia 4.39.28 验证属于 V0.1.0 历史记录，本版本未重跑；OpenResty/1Panel 与 Docker 的组合拓扑未联调；真实供应商 API 凭据也未提供。以下命令是交付配置的使用说明，首次部署必须在目标主机上实测并把结果记录到发布记录中。
 
 ## 1. 交付形态
 
@@ -11,6 +11,8 @@
 - 应用启动前由 `docker/entrypoint.sh` 执行 `alembic upgrade head`；数据库迁移失败时容器不启动。
 - 健康检查路径：`/api/v1/health/live`、`/api/v1/health/ready`。
 - 容器端口：8080。
+- 外部物料 Provider 是可选功能；启用 DigiKey 需要在 `.env`/部署 Secret 中提供 `PARTSTOW_DIGIKEY_CLIENT_ID` 与服务端凭据（或 `_FILE`），并允许容器访问 `https://api.digikey.com`。未配置时应用启动与本地功能完全不受影响；不要在 Compose 文件或镜像中硬编码凭据。
+- 容器以非 root 用户运行，Compose 增加 `no-new-privileges` 和 `cap_drop: ALL`；健康检查与入口迁移保持默认。API Token 和外部来源记录存于数据库，会随备份一起保留/恢复；不需要额外环境变量。
 
 ## 2. SQLite Compose 部署
 
@@ -48,6 +50,8 @@ docker compose exec partstow partstow admin create admin
 
 管理员密码通过交互式输入；成功后访问 `PARTSTOW_BASE_URL` 并登录。此步骤需要数据库已经完成迁移，入口脚本已自动执行。
 
+如需启用外部物料查询，在 `.env` 中配置 `PARTSTOW_DIGIKEY_CLIENT_ID` 与 `PARTSTOW_DIGIKEY_CLIENT_SECRET`（推荐使用宿主机文件挂载并让容器 UID 10001 可读，或在编排中注入 Secret），重启容器后由管理员在“系统管理 → 外部 API”执行连接测试并确认启用。凭据不会写入数据库或日志；限制容器出站访问可作为额外的网络加固。
+
 升级前先备份数据库与附件并停止写入；应用更新后由入口自动迁移。若新版本 migration 失败，按 [backup.md](backup.md) 回滚应用与数据。
 
 ## 3. PostgreSQL Compose 部署
@@ -77,6 +81,38 @@ postgresql+psycopg://partstow:<password>@db:5432/partstow
 - HTTPS 终止在代理时，`PARTSTOW_BASE_URL` 使用 `https://`，会话 Cookie 自动启用 `Secure`。
 - 不将数据库端口、附件目录或内部管理路径直接暴露到公网。反向代理应限制请求体大小到与 `PARTSTOW_UPLOAD_MAX_SIZE` 匹配。
 - 生产关闭调试与不必要的开发端口；本实现没有启用 FastAPI debug。
+- 代理需传递正确的主机与协议头（`Host`、`X-Forwarded-For`、`X-Forwarded-Proto`），并且只允许受信任代理连接应用；`PARTSTOW_TRUSTED_PROXIES` 必须与实际代理地址/网段一致。不要信任任意来源的转发头。
+- 反向代理应允许上传与导入所需的时间（建议 `client_max_body_size` 略大于上传上限，`proxy_read_timeout` 至少 120 秒，CSV/XLSX 导入和备份操作可能较慢），并禁止在访问日志中记录 `Authorization`、Cookie 查询参数或请求体。
+- 建议设置 `X-Forwarded-Proto $scheme`、`X-Forwarded-For $proxy_add_x_forwarded_for`、`X-Forwarded-Host $host`，由代理统一强制 HTTPS 跳转；应用的 Cookie `Secure` 判定依赖 `PARTSTOW_BASE_URL=https://...`。启用 HSTS 时先确认所有子域支持 HTTPS。
+- 不要依赖反向代理认证代替 PartStow 自身认证与 RBAC；即使代理已认证，应用仍要求有效会话/Token 并校验权限与 CSRF。
+
+Nginx/OpenResty 示例（按实际域名、证书和代理地址调整）：
+
+```nginx
+server {
+    listen 443 ssl http2;
+    server_name parts.example.com;
+    ssl_certificate     /etc/ssl/parts/fullchain.pem;
+    ssl_certificate_key /etc/ssl/parts/privkey.pem;
+
+    client_max_body_size 30m;   # 略大于 PARTSTOW_UPLOAD_MAX_SIZE
+    proxy_read_timeout 180s;
+    proxy_send_timeout 180s;
+
+    location / {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header Authorization $http_authorization;  # 仅转发，不写访问日志
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+    }
+}
+```
+
+对应 PartStow 部署应设置 `PARTSTOW_BASE_URL=https://parts.example.com` 与 `PARTSTOW_TRUSTED_PROXIES=127.0.0.1`（或实际代理网段）。Authelia 的 OIDC 客户端 redirect URI 必须是 `https://parts.example.com/api/v1/auth/oidc/callback`，客户端需提供应用所需的 `openid profile email groups` scope（按 Authelia claims policy 配置）；应用侧凭据通过 `PARTSTOW_OIDC_*` 环境变量/文件提供，不在代理或前端保存。
 
 ## 5. 数据目录与配置
 
@@ -95,25 +131,27 @@ postgresql+psycopg://partstow:<password>@db:5432/partstow
 - live 只表示进程存活；ready 检查数据库连接与数据目录可写。外部 OIDC、反向代理或外部 API 故障不会使本地核心功能不就绪。
 - 应用输出 JSON 结构化日志，带 request id、方法、路径、状态与耗时；不记录请求体、Cookie、密码、令牌或 client secret。
 - 业务事件在审计日志中记录操作者、时间、对象、结果和 request id。管理员可在系统设置页查看。
+- 外部 Provider 的配置更新、连接测试、候选应用有独立审计动作；Provider 日志只含 Provider、错误类型、上游状态/request id 与请求 ID，不含凭据或原始响应。Provider 不可用不应导致健康检查失败。
 - 当前不提供 Prometheus 指标接口；可使用 HTTP 健康探针或反向代理日志接入外部监控。
 - 数据库/附件备份通过 `partstow backup`；注意这是应用数据备份，应用密钥、OIDC client secret 和外部备份存储凭据必须单独备份。
 - 附件上传和导入的临时目录会随任务积累，当前版本没有自动清理任务；应定期检查并配合主机备份/清理策略。删除导入任务原文件前先确认任务结果无需复核。
 
 ## 7. 升级与回滚
 
-1. 先读取新版本 CHANGELOG 与 migration 摘要。V0.1.0 到 V0.2.0 的 schema head 从 `372e7769954c` 升级到 `f93d81d608cb`，新增项目、BOM、采购、收货、分配表，扩展 `alternative_parts` 与 `stock_movements`，并允许 BOM 导入任务类型；迁移保留 V0.1.0 数据。
+1. 先读取新版本 CHANGELOG 与 migration 摘要。V0.1.0 到 V0.2.0 的 schema head 从 `372e7769954c` 升级到 `f93d81d608cb`；V0.2.0 到 V1.0.0 从 `f93d81d608cb` 升级到 `b1e4f7a9c2d3`，新增 `api_tokens`、`external_data_records` 表及 `parts.status`、`stock_movements.occurred_at` 索引。迁移保留用户、角色、OIDC 身份关联、物料、参数、库位、批次、结存、流水、项目/BOM 历史版本、采购需求/订单/收货、附件和系统设置；不会要求删除已有数据库。
 2. 停止写入（最佳方式是停止应用容器），按 [backup.md](backup.md) 生成并校验备份，并把备份文件复制出容器或卷。
 3. 记录当前镜像/版本、数据库类型和 schema revision。
 4. 拉取/构建固定版本镜像并启动；入口自动迁移。不要在多个应用进程同时运行 migration。若已在 GitHub 创建 `v*` Release，可由 `.github/workflows/docker-publish.yml` 构建并推送 `ghcr.io/<owner>/<repo>:<tag>`；该流水线尚未在真实 Release 上验证，未发布时仍可本地构建。
 5. 验证 health、登录、物料/库存查询和一个受控的写入流程。
-6. 若启动或数据校验失败，停止写入并按备份恢复到上一版本；跨版本备份恢复须确认版本兼容性，当前恢复 CLI 要求备份 `app_version` 与当前软件一致。V0.1.0 的备份应由 V0.1.0 软件恢复后再升级，不能用 V0.2.0 软件直接恢复。
+6. 若启动或数据校验失败，停止写入并按备份恢复到上一版本；跨版本备份恢复须确认版本兼容性，当前恢复 CLI 要求备份 `app_version` 与当前软件一致。V0.1.0/V0.2.0 的备份应由对应版本软件恢复后再升级，不能用 V1.0.0 软件直接恢复旧版本备份。
 
 ## 8. 当前环境未验证项
 
-- `docker build` 与 Compose 启动：开发环境无 Docker socket 权限，未执行。
-- 真实镜像的安全扫描、Trivy/Docker Scout 类检查：未执行。
+- `docker build` 与 Compose 启动：开发环境无 Docker socket 权限，未执行；`docker compose config -q` 已对两个 Compose 文件通过。Docker 构建、容器启动、入口迁移和健康检查已在 CI 配置，但未在本机实测。
+- 真实镜像的安全扫描（Trivy）：CI 已配置，本开发环境未执行。
 - Gitea→GitHub 镜像、GitHub Release→GHCR 与 GitHub Pages 发布 workflow：文件已配置，尚未在真实 GitHub 上运行；首次运行结果需补记。
-- 真实 Authelia 4.39.28 的登录、退出、映射与拒绝路径已在独立 TLS 实例验证；OpenResty/1Panel 与 Docker 的组合拓扑尚未联调。
+- 真实 Authelia 4.39.28 的登录、退出、映射与拒绝路径已在 V0.1.0 历史阶段验证；本版本未重跑，OpenResty/1Panel 与 Docker 的组合拓扑尚未联调。
 - PostgreSQL 模式下 `pg_dump`/`pg_restore`：自动化测试使用 pgserver 提供的 16.2 客户端已验证备份恢复；生产目标服务器版本兼容性仍需核对，镜像安装的 `postgresql-client` 版本以构建基础镜像为准。
+- 真实供应商 API（DigiKey）凭据验收未执行；外部 Provider 的缓存/限流为单进程内存实现，多 worker 部署需评估供应商条款与共享限流方案。
 
 配置见 [configuration.md](configuration.md)，备份见 [backup.md](backup.md)，安全见 [security.md](security.md)。

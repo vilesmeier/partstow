@@ -1,6 +1,6 @@
 # PartStow — 配置参考
 
-> 状态：V0.2.0 Workflow 已在开发树实现；配置项没有新增。所有 `PARTSTOW_*` 变量由 `backend/app/core/config.py` 在启动时校验；配置无效时应用拒绝启动，不会静默回退。`.env` 示例见仓库根目录 `.env.example`，不得提交真实密钥。
+> 状态：V1.0.0 Stable 已在开发树实现；新增外部 Provider 凭据与调优配置。所有 `PARTSTOW_*` 变量由 `backend/app/core/config.py` 在启动时校验；配置无效时应用拒绝启动，不会静默回退。`.env` 示例见仓库根目录 `.env.example`，不得提交真实密钥。
 
 ## 1. 基本配置
 
@@ -41,6 +41,7 @@
 - 数据库地址仅接受 SQLite 或 PostgreSQL。
 - 如果 `PARTSTOW_BASE_URL` 使用 `https://`，会话 Cookie 自动带 `Secure`；HTTP 本地开发不带。
 - 配置校验错误中不会打印密钥内容。
+- `PARTSTOW_DIGIKEY_CLIENT_ID` 与 `PARTSTOW_DIGIKEY_CLIENT_SECRET`（或 `_FILE`）必须同时配置或同时留空；只配置其中一个会拒绝启动。
 
 ## 2. OIDC / Authelia
 
@@ -127,5 +128,41 @@ export PARTSTOW_TRUSTED_PROXIES="127.0.0.1"
 ```
 
 Docker Compose 配置示例见 [deployment.md](deployment.md)。
+
+## 7. 外部物料 API Provider
+
+外部物料 API 是可选增强；不配置时应用仍可运行，所有本地业务不受影响。凭据只在服务端读取，不写入数据库、API 响应、日志或前端构建产物。
+
+| 变量 | 默认值 | 说明 |
+|---|---|---|
+| `PARTSTOW_DIGIKEY_CLIENT_ID` | 无 | DigiKey 官方 API 的 OAuth2 Client ID |
+| `PARTSTOW_DIGIKEY_CLIENT_SECRET` | 无 | DigiKey Client Secret；与 `_FILE` 互斥 |
+| `PARTSTOW_DIGIKEY_CLIENT_SECRET_FILE` | 无 | 从受保护文件读取 DigiKey Client Secret |
+| `PARTSTOW_EXTERNAL_API_CONNECT_TIMEOUT_SECONDS` | `5` | 连接超时（>0 且 ≤60） |
+| `PARTSTOW_EXTERNAL_API_REQUEST_TIMEOUT_SECONDS` | `15` | 单次请求超时（>0 且 ≤120；管理员可在 Provider 配置中按 Provider 覆盖 1–60 秒） |
+| `PARTSTOW_EXTERNAL_API_MAX_RETRIES` | `2` | 可重试错误（超时/网络/429/5xx）的最大重试次数（0–5） |
+| `PARTSTOW_EXTERNAL_API_RETRY_BACKOFF_SECONDS` | `0.5` | 指数退避基础秒数（0–10） |
+| `PARTSTOW_EXTERNAL_API_MAX_RETRY_WAIT_SECONDS` | `5` | 单次重试最大等待；超过则不等待重试并返回限流/错误（0–30） |
+| `PARTSTOW_EXTERNAL_API_RATE_LIMIT_PER_MINUTE` | `60` | 每 Provider 本机每分钟请求上限（1–600；可在页面覆盖） |
+| `PARTSTOW_EXTERNAL_API_CACHE_TTL_SECONDS` | `600` | 搜索响应短期缓存 TTL（0–86400；0 表示禁用响应缓存；候选快照最少保留 1800 秒） |
+| `PARTSTOW_EXTERNAL_API_MAX_PAGE_SIZE` | `50` | 搜索分页上限（1–100） |
+
+`PARTSTOW_DIGIKEY_CLIENT_ID`/`SECRET` 配置后，Provider 默认启用（未配置时默认禁用）。管理员可在“系统管理 → 外部 API”设置启用状态、请求超时、每分钟限流和缓存 TTL，并执行连接测试；无法在页面输入或查看密钥。Provider 非敏感配置和最近成功/错误状态保存在 `app_settings`，API 只返回凭据来源（环境变量/密钥文件）和必需变量名。Provider 的启用/禁用和修改配置写审计日志。
+
+外部候选查询、对比、应用和来源追溯接口见 [api.md](api.md)，故障降级与数据使用约束见 [security.md](security.md) 和 [ADR-0004](decisions/ADR-0004-external-material-providers.md)。真实供应商凭据联网验收尚未完成。
+
+配置凭据后，维护者/运维可使用实时验证脚本按默认样例（或 `--mpn`、`--sku`、`--keyword` 覆盖）执行真实 API 验收并生成报告：
+
+```bash
+cd backend
+.venv/bin/python scripts/qa_provider_live.py \
+  --output ../docs/qa/provider-live-v1.0.0.json
+```
+
+未配置凭据时脚本以退出码 2 输出 `not_configured`，API-02 保持未验证；只有真实 MPN/SKU/关键词查询、详情和字段检查全部成功且返回 `passed: true` 时，才能按报告记录 API-02 实网验收结果。脚本不会输出凭据或原始 Provider 响应体。
+
+### API Token 相关配置
+
+API Token 的创建、Scope、过期和撤销通过 `/api/v1/api-tokens` 与页面管理，不需要新增环境变量。Token 仅保存摘要；会话 Cookie 签名密钥仍由 `PARTSTOW_SECRET_KEY`/`_FILE` 管理。Token 管理与 Scope 设计见 [ADR-0005](decisions/ADR-0005-api-tokens-and-scopes.md) 与 [api.md](api.md)。
 
 参见 [security.md](security.md)、[deployment.md](deployment.md) 与 [backup.md](backup.md)。

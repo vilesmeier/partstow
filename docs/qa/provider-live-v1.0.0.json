@@ -1,0 +1,17 @@
+{
+  "version": "1.0.0",
+  "generated_at": "2026-12-18T05:28:07.043309+00:00",
+  "provider": "digikey",
+  "query_samples": {
+    "mpn": "RC0603FR-0710KL",
+    "sku": "311-10.0KHRCT-ND",
+    "keyword": "MOSFET"
+  },
+  "status": "not_configured",
+  "passed": false,
+  "message": "DigiKey credentials are not configured. API-02 remains unverified; configure server-side credentials before running.",
+  "required_configuration": [
+    "PARTSTOW_DIGIKEY_CLIENT_ID",
+    "PARTSTOW_DIGIKEY_CLIENT_SECRET or PARTSTOW_DIGIKEY_CLIENT_SECRET_FILE"
+  ]
+}

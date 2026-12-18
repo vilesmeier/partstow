@@ -12,6 +12,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1
 
+LABEL org.opencontainers.image.title="PartStow" \
+      org.opencontainers.image.description="Self-hosted electronics parts, inventory, BOM, and procurement manager" \
+      org.opencontainers.image.version="1.0.0"
+
 RUN apt-get update \
     && apt-get install -y --no-install-recommends postgresql-client \
     && rm -rf /var/lib/apt/lists/*

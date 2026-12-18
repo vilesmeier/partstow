@@ -157,6 +157,7 @@ def me(auth: Annotated[AuthContext, Depends(get_authenticated)]) -> AuthMe:
         user=auth.user,
         csrf_token=auth.csrf_token,
         auth_method=auth.auth_method,
+        token_scopes=sorted(auth.token_scopes) if auth.token_id else None,
     )
 
 

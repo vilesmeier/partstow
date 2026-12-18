@@ -22,6 +22,7 @@ from app.models import AppSetting
 from app.modules.audit.service import record_audit
 from app.modules.auth.models import ROLE_NAMES
 from app.modules.auth.permissions import ROLE_DESCRIPTIONS
+from app.modules.auth.scopes import API_SCOPE_DESCRIPTIONS
 from app.modules.system.schemas import PublicMeta, SettingsUpdate, SystemStatus
 
 SETTING_TIMEZONE = "timezone"
@@ -75,6 +76,10 @@ class SystemService:
             upload_max_size=self.settings.upload_max_size,
             allowed_extensions=sorted(self.settings.allowed_extensions),
             import_max_rows=self.settings.import_max_rows,
+            api_scopes=[
+                {"name": name, "description": description}
+                for name, description in API_SCOPE_DESCRIPTIONS.items()
+            ],
         )
 
     def check_ready(self) -> dict[str, str]:

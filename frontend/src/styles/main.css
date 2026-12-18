@@ -564,6 +564,28 @@ code,
   font-size: 12.5px;
 }
 
+.ps-scope-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 8px;
+}
+
+.ps-scope-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--ps-border);
+  border-radius: 8px;
+  background: var(--ps-surface-muted);
+  cursor: pointer;
+}
+
+.ps-scope-option .ps-checkbox {
+  margin-top: 3px;
+  flex: none;
+}
+
 .ps-subcard {
   border: 1px solid var(--ps-border);
   border-radius: 8px;

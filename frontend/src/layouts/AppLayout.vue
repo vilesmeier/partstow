@@ -36,6 +36,7 @@ const NAV_ITEMS = [
   { key: 'projects', label: '项目', path: '/projects' },
   { key: 'purchase', label: '采购', path: '/purchase' },
   { key: 'imports', label: '导入', path: '/imports' },
+  { key: 'tokens', label: 'API 令牌', path: '/tokens' },
   { key: 'system', label: '系统管理', path: '/system', permission: 'system.admin' },
 ] as const
 

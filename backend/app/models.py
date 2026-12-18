@@ -3,6 +3,7 @@
 from app.modules.attachment.models import Attachment, PartAttachment
 from app.modules.audit.models import AuditLog
 from app.modules.auth.models import (
+    ApiToken,
     OidcState,
     Role,
     User,
@@ -15,6 +16,7 @@ from app.modules.category.models import (
     ParameterDefinition,
     ParameterValue,
 )
+from app.modules.external.models import ExternalDataRecord
 from app.modules.import_export.models import ImportJob
 from app.modules.inventory.models import (
     Location,
@@ -45,6 +47,7 @@ from app.modules.system.models import AppSetting, CodeSequence, IdempotencyKey
 __all__ = [
     "AppSetting",
     "AlternativePart",
+    "ApiToken",
     "Attachment",
     "AuditLog",
     "Bom",
@@ -52,6 +55,7 @@ __all__ = [
     "BomVersion",
     "Category",
     "CodeSequence",
+    "ExternalDataRecord",
     "ImportJob",
     "IdempotencyKey",
     "Location",

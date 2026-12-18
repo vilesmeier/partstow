@@ -4,9 +4,70 @@
 
 ## [Unreleased]
 
+（1.0.0 变更见下方；已按维护者授权提交、推送并创建 v1.0.0 tag；未发布 Docker 镜像或 Release 产物。）
+
+## [1.0.0] - 2026-12-18
+
+> 已按维护者授权提交、推送并创建 v1.0.0 tag；未发布 Docker 镜像或 Release 产物。真实供应商 API 凭据验收、Docker 实机、独立安全审计和许可证仍待维护者确认，验证范围与未执行项见 [V1.0.0 实现状态](docs/implementation-status.md)、[V1.0.0 验收报告](docs/acceptance-v1.0.0.md) 与 [发布说明](RELEASE_NOTES_v1.0.0.md)。
+
 ### Added
 
-- 新增 Gitea→GitHub 镜像推送 workflow、GitHub Release→GHCR 镜像发布 workflow、GitHub Pages MkDocs 文档发布 workflow，以及相应的配置、变量和权限说明。
+- 外部物料集成模块：统一 Provider 接口（`search()` / `detail()` / `normalize()`）、注册表、统一候选模型、技术参数保守标准化、字段缺失提示、单位/类型/精度映射状态；外部查询在数据库事务外执行。
+- DigiKey 官方 Product Search API v4 适配器（OAuth2 client credentials）；凭据只从 `PARTSTOW_DIGIKEY_CLIENT_ID` / `PARTSTOW_DIGIKEY_CLIENT_SECRET`（或 `_FILE`）读取，支持服务端超时、有限重试、遵守 `Retry-After`、本机限流、短期缓存与最近状态；不读取价格/币种/成本。
+- Provider 管理接口与管理页面：启用/禁用、超时/限流/缓存配置、凭据状态、连接测试、最近成功/错误；未配置凭据或禁用时不能查询，未配置凭据时不能启用。
+- 外部候选 API：按 MPN/SKU/关键词/制造商查询、分页、详情、分类参数映射、与本地物料的字段/参数差异对比、重复候选提示、逐字段/逐参数人工确认应用、从候选建档、来源追溯和审计；默认不覆盖已有数据、空值不覆盖、关键字段显式确认、revision 并发冲突；不自动创建/覆盖参数模板。
+- 外部故障降级：未配置、禁用、凭据错误、超时、DNS/网络失败、429、5xx、响应格式异常、空结果、部分字段缺失均有明确处理；错误体与日志不含凭据；本地业务不受外部 Provider 可用性影响。
+- API Token 与 Scope：`api_tokens` 表、`pst_` 前缀高熵令牌、SHA-256 摘要、仅创建时显示一次、创建/列表/撤销、过期时间、最近使用时间、状态、每用户上限；Scope 授权与 RBAC 取交集，路径族 + 权限双层强制，系统管理/用户/审计/令牌管理/Provider 配置禁止 Token 访问；用户禁用/降权/令牌撤销/过期即时生效；写审计 `api_token.create` / `api_token.revoke`。
+- 前端页面：新建物料页外部候选查询、字段选择与参数映射；物料详情“外部信息更新”并排对比/逐字段确认/资料链接关联/来源记录；系统管理“外部 API”配置与连接测试、“API 令牌”管理与示例；独立“API 令牌”页（所有登录用户可管理自己的 Token）；移动端适配。
+- OpenAPI 元数据完善：SessionAuth/BearerAuth 安全方案、统一 ErrorEnvelope、401/403/default 响应、CSRF 头说明、外部/令牌接口和 Scope 说明。
+- 运维与测试：Alembic 迁移 `b1e4f7a9c2d3`、QA 性能基准脚本（20,000 物料/100,000 流水）、SQLite/PostgreSQL 备份恢复演练脚本（真实 `partstow backup`、隔离恢复与 19 项核对）、真实供应商凭据验收脚本（无凭据时退出 2/`not_configured`，不冒充通过）、v1 安全/Token/外部 API/迁移/备份自动化测试、CI 依赖审计/镜像扫描/Compose 校验/容器健康检查；新增 Gitea→GitHub 镜像推送、GitHub Release→GHCR 发布和 GitHub Pages 文档 workflow 说明。
+
+### Changed
+
+- 应用版本、后端包、前端包、Docker 镜像/Compose 标签更新为 `1.0.0`；`.env.example` 增加外部 Provider 与调优变量；Compose 增加 `no-new-privileges` 与 `cap_drop: ALL`。
+- 物料列表搜索优化：标签先解析为匹配标签 ID，避免逐行扫描标签关联；在无库存状态筛选时计数不再聚合库存子查询；物料列表/搜索/流水列表增加查询索引（`parts.status`、`stock_movements.occurred_at`）。
+- 外部资料链接只作为外部链接附件按需保存，不自动下载或抓取；候选快照/缓存不持久化供应商原始载荷。
+- 错误/安全响应：全局 CSP、`Cross-Origin-Opener-Policy`、`X-Permitted-Cross-Domain-Policies`、API `Cache-Control: no-store`、HTTPS 下 HSTS；请求体大小预检查；XLSX 归档条目数/解压大小/路径校验、导入列数限制。
+- 文档全面更新至 V1.0.0，新增 ADR-0004/0005、V1.0.0 实施计划/实现状态/验收报告，V0.2.0 状态归档。
+
+### Fixed
+
+- 修复物料搜索在 20,000 条数据、5 并发下 p95 超过 500 ms 的问题（测试环境优化后 p95 约 362 ms）。
+- 修复后端在资源受限/大事务下不必要聚合导致的额外查询开销（列表计数改为仅计物料行）。
+- 修复并补充 API Token 在禁用用户、降权、撤销、过期时的即时失效路径，以及 Token 访问附件/管理接口的 Scope 限制。
+- 保持 v0.2.0 已有 BOM/采购/库存/导入导出回归测试全部通过，未发现需要修复的 P0/P1 行为回归。
+
+### Security
+
+- API Token 只保存摘要和前缀；Token 不出现在列表、审计或日志；Token 请求不依赖 CSRF 但强制 Scope + RBAC；拒绝 URL 查询参数方式。
+- 收窄 Token 聚合读取范围：仪表盘需同时具备四个领域读取 Scope；导出需 `data:export` 加被导出资源读取 Scope，防止窄 Scope Token 通过聚合/导出接口读取无关领域数据。
+- 外部 Provider 凭据只在服务端读取；响应、审计、日志和前端不包含完整凭据；连接测试与错误日志只记录 Provider、安全错误类型、上游 request id 和请求 ID。
+- XLSX 导入新增 zip bomb/条目数/路径穿越防护；SQLite/PostgreSQL 下载与预览继续按实际内容与授权控制。
+- 新增安全测试覆盖安全响应头、无 CORS 通配、请求体超限、XLSX 不安全路径、Token 附件越权、OpenAPI 契约。
+- 依赖审计：Python 运行时依赖 `pip-audit` 无已知漏洞；前端生产依赖 `npm audit --omit=dev` 无漏洞。前端 devDependencies（vitest/tinypool 等）审计存在 8 个已知问题且当前锁定版本无上游修复，仅影响测试工具链、不进入运行镜像，详见 [security.md](docs/security.md)。
+- 增加 Ruff 安全规则静态扫描（S 规则，排除项已记录）并加入 CI；修复新增 Token 代码中的运行时断言。
+
+### Performance
+
+- 记录真实测试环境与结果于 [docs/qa/performance-v1.0.0.json](docs/qa/performance-v1.0.0.json)：SQLite/uvicorn 单进程、20,000 物料、100,000 流水、5 并发读；普通分页 p95 约 137 ms、MPN 搜索 p95 约 362 ms、全局搜索 p95 约 333 ms、500 行 CSV 导入约 5.0 s；并发出库与并发收货均按预期拒绝超量。
+
+### Database
+
+- 新增 `api_tokens` 与 `external_data_records` 表；为 `parts.status`、`stock_movements.occurred_at` 增加索引。
+- 迁移测试覆盖 SQLite/PostgreSQL 空库升级、v0.1.0→v1.0.0、v0.2.0 非空数据升级到 v1.0.0 并保留用户、角色、OIDC 身份关联、物料、参数、库位、批次、结存、流水、项目/BOM 版本/行、采购需求/订单、收货、附件与设置；v1 迁移可回退。
+
+### API
+
+- 新增 `/api/v1/api-tokens`、`/api-tokens/{id}/revoke`、`/external/*` 系列接口；物料详情新增增量字段 `external_sources`；`/meta` 新增 `api_scopes`。
+- 既有 `/parts` 等接口契约保持兼容；OpenAPI 现在声明 Bearer/会话认证与统一错误信封。
+
+### Known limitations / not executed
+
+- 真实供应商 API（DigiKey）尚未提供合法凭据并完成联网验收，API-02 未通过实网验收；不得仅凭 Mock 契约测试标记通过。
+- 当前环境无 Docker 守护进程权限，Docker 镜像构建/容器启动未在本机执行；CI 已配置构建、健康检查与镜像扫描，Compose 文件已通过 `docker compose config -q`。
+- 未在本版本重跑真实 Authelia 实例；未执行独立安全审计/渗透测试；镜像扫描在本地未执行（CI 配置）。
+- 未实现独立采购收货冲销/更正流程；P3 功能（库存预留、通知、多语言、主题、额外供应商、深度集成等）未纳入；许可证未确定。
+- 真实备份恢复演练仅使用合成数据并在隔离临时目录完成；RPO/RTO 仍是设计目标而非保证值；PostgreSQL 恢复仅通过自动化往返测试。
 
 ## [0.2.0] - 2026-12-18
 

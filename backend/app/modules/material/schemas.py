@@ -245,6 +245,20 @@ class PartPurchaseHistoryView(BaseModel):
     created_at: datetime
 
 
+class PartExternalSourceView(BaseModel):
+    id: str
+    part_id: str
+    provider: str
+    external_id: str
+    source_url: str | None
+    queried_at: datetime
+    applied_at: datetime
+    applied_by: str | None
+    applied_by_username: str | None = None
+    action: str
+    applied_fields: list[str]
+
+
 class PartDetail(PartRead):
     description: str | None
     parameters: list[PartParameterValueView]
@@ -252,6 +266,7 @@ class PartDetail(PartRead):
     duplicate_candidates: list[DuplicateCandidateView]
     project_references: list[PartProjectReferenceView]
     purchase_history: list[PartPurchaseHistoryView]
+    external_sources: list[PartExternalSourceView] = Field(default_factory=list)
 
 
 class BulkEditTarget(BaseModel):

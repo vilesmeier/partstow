@@ -45,6 +45,12 @@ export interface PublicMeta {
   upload_max_size: number
   allowed_extensions: string[]
   import_max_rows: number
+  api_scopes: ApiScopeInfo[]
+}
+
+export interface ApiScopeInfo {
+  name: string
+  description: string
 }
 
 export interface SystemStatus {
@@ -114,6 +120,7 @@ export interface AuthMe {
   user: UserView
   csrf_token: string
   auth_method: string
+  token_scopes?: string[] | null
 }
 
 export interface PasswordChange {
@@ -358,6 +365,21 @@ export interface PartDetail extends PartRead {
   duplicate_candidates: DuplicateCandidateView[]
   project_references: PartProjectReferenceView[]
   purchase_history: PartPurchaseHistoryView[]
+  external_sources: PartExternalSourceView[]
+}
+
+export interface PartExternalSourceView {
+  id: string
+  part_id: string
+  provider: string
+  external_id: string
+  source_url: string | null
+  queried_at: string
+  applied_at: string
+  applied_by: string | null
+  applied_by_username: string | null
+  action: string
+  applied_fields: string[]
 }
 
 export interface PartProjectReferenceView {
@@ -1432,4 +1454,221 @@ export interface ApiErrorBody {
   message: string
   details: unknown
   request_id: string | null
+}
+
+// ---------------------------------------------------------------- API tokens
+export type ApiTokenStatus = 'active' | 'expired' | 'revoked'
+
+export interface ApiTokenView {
+  id: string
+  user_id: string
+  username: string
+  name: string
+  token_prefix: string
+  scopes: string[]
+  status: ApiTokenStatus
+  expires_at: string | null
+  last_used_at: string | null
+  revoked_at: string | null
+  created_by: string | null
+  created_by_username: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface ApiTokenCreated extends ApiTokenView {
+  token: string
+  warning: string
+}
+
+export interface ApiTokenCreate {
+  name: string
+  scopes: string[]
+  expires_in_days?: number | null
+  user_id?: string | null
+}
+
+// ---------------------------------------------------------------- external providers
+export interface ExternalProviderInfo {
+  key: string
+  name: string
+  description: string
+  enabled: boolean
+  configured: boolean
+  available: boolean
+  credential_source: string | null
+  required_configuration: string[]
+  connect_timeout_seconds: number
+  timeout_seconds: number
+  rate_limit_per_minute: number
+  cache_ttl_seconds: number
+  capabilities: string[]
+  last_success_at: string | null
+  last_error_at: string | null
+  last_error_code: string | null
+  last_error_message: string | null
+}
+
+export interface ExternalProviderConfigUpdate {
+  enabled?: boolean
+  timeout_seconds?: number
+  rate_limit_per_minute?: number
+  cache_ttl_seconds?: number
+}
+
+export interface ProviderTestResult {
+  provider: string
+  ok: boolean
+  code: string | null
+  message: string
+  latency_ms: number
+  checked_at: string
+  candidates_found: number | null
+}
+
+export interface CandidateParameter {
+  key: string
+  label: string
+  raw_value: string
+  value: string | null
+  unit: string | null
+  data_type: 'number' | 'text'
+}
+
+export interface ExternalCandidate {
+  provider: string
+  external_id: string
+  mpn: string | null
+  name: string | null
+  manufacturer: string | null
+  description: string | null
+  package: string | null
+  category: string | null
+  parameters: CandidateParameter[]
+  datasheet_url: string | null
+  product_url: string | null
+  image_url: string | null
+  supplier_sku: string | null
+  supplier_skus: string[]
+  source: string | null
+  queried_at: string
+  warnings: string[]
+  snapshot_id: string | null
+}
+
+export interface ExternalSearchParams {
+  provider: string
+  mpn?: string
+  sku?: string
+  keyword?: string
+  manufacturer?: string
+  page?: number
+  page_size?: number
+}
+
+export interface ExternalSearchResponse {
+  provider: string
+  page: number
+  page_size: number
+  total: number | null
+  items: ExternalCandidate[]
+  queried_at: string
+  cached: boolean
+}
+
+export type ParameterMappingStatus =
+  | 'ready'
+  | 'not_mapped'
+  | 'unit_unknown'
+  | 'unit_incompatible'
+  | 'type_mismatch'
+  | 'precision_overflow'
+  | 'value_not_allowed'
+  | 'empty_external_value'
+
+export interface ParameterMapping {
+  candidate_index: number
+  candidate_key: string
+  candidate_label: string
+  raw_value: string
+  external_value: string | null
+  external_unit: string | null
+  external_data_type: string
+  definition_id: string | null
+  definition_key: string | null
+  definition_label: string | null
+  local_data_type: string | null
+  local_value: string | null
+  local_unit: string | null
+  status: ParameterMappingStatus
+  selectable: boolean
+  converted_value: string | null
+  unit: string | null
+  equal: boolean | null
+  reason: string | null
+}
+
+export interface ExternalMapResponse {
+  snapshot_id: string
+  provider: string
+  external_id: string
+  category_id: string
+  parameters: ParameterMapping[]
+}
+
+export interface ExternalMapRequest {
+  snapshot_id: string
+  category_id: string
+}
+
+export interface ExternalCompareRequest {
+  part_id: string
+  snapshot_id: string
+}
+
+export interface CompareField {
+  field: 'name' | 'manufacturer' | 'mpn' | 'package' | 'description'
+  label: string
+  local_value: string | null
+  external_value: string | null
+  different: boolean
+  selectable: boolean
+  requires_explicit_confirmation: boolean
+  external_blank: boolean
+  reason: string | null
+}
+
+export interface ExternalCompareResponse {
+  part_id: string
+  snapshot_id: string
+  provider: string
+  external_id: string
+  source_url: string | null
+  queried_at: string
+  revision: number
+  fields: CompareField[]
+  parameters: ParameterMapping[]
+  duplicate_candidates: DuplicateCandidateView[]
+  candidate: ExternalCandidate
+  suggested_manufacturer_id: string | null
+}
+
+export interface ExternalApplyRequest {
+  part_id: string
+  snapshot_id: string
+  revision: number
+  fields: CompareField['field'][]
+  parameter_indexes: number[]
+  manufacturer_id?: string | null
+}
+
+export interface ExternalApplyResponse {
+  part: PartDetail
+  source: PartExternalSourceView
+}
+
+export interface ExternalPartCreateRequest {
+  snapshot_id: string
+  part: PartCreate
+  applied_fields: string[]
 }

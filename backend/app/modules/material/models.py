@@ -74,6 +74,7 @@ class Part(Base, UUIDPrimaryKeyMixin, TimestampMixin):
         Index("ix_parts_manufacturer_mpn", "manufacturer_id", "mpn_normalized"),
         Index("ix_parts_category_id", "category_id"),
         Index("ix_parts_mpn_normalized", "mpn_normalized"),
+        Index("ix_parts_status", "status"),
     )
 
     internal_code: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)

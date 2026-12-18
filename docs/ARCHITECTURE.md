@@ -4,7 +4,7 @@
 
 关联：[产品需求文档](PRD.md) · [功能清单](FEATURES.md)
 
-本方案以已确认产品约束和正式项目名称 PartStow 为基线，包括不实现采购单价、金额、币种和成本记录，暂不实现条形码、二维码及扫码标签。V0.1.0 已按本架构实现基础后端、前端、迁移与测试；V0.2.0 已在开发树中增加项目、版本化 BOM、缺料、采购需求/订单/收货、项目领用、替代料、附件安全预览和业务导出。实现决策见 [ADR-0002](decisions/ADR-0002-v0.1.0-implementation.md) 与 [ADR-0003](decisions/ADR-0003-v0.2.0-workflow.md)。真实 Authelia 4.39.28 已验证登录/退出/映射；Docker 镜像与反向代理组合尚未在该开发环境完成实机验证。
+本方案以已确认产品约束和正式项目名称 PartStow 为基线，包括不实现采购单价、金额、币种和成本记录，暂不实现条形码、二维码及扫码标签。V0.1.0 已按本架构实现基础后端、前端、迁移与测试；V0.2.0 在开发树中增加项目、版本化 BOM、缺料、采购需求/订单/收货、项目领用、替代料、附件安全预览和业务导出；V1.0.0 开发树增加外部物料 Provider 适配层、人工确认与来源追溯、API Token/Scope、OpenAPI/Swagger 契约和运维验证脚本。实现决策见 [ADR-0002](decisions/ADR-0002-v0.1.0-implementation.md)、[ADR-0003](decisions/ADR-0003-v0.2.0-workflow.md)、[ADR-0004](decisions/ADR-0004-external-material-providers.md) 与 [ADR-0005](decisions/ADR-0005-api-tokens-and-scopes.md)。真实 Authelia 4.39.28 已在 V0.1.0 历史阶段验证登录/退出/映射；Docker 镜像与反向代理组合尚未在该开发环境完成实机验证，真实 DigiKey 凭据也尚未提供。
 
 ## 1. 架构决策
 
@@ -141,7 +141,7 @@ erDiagram
 
 建议主键使用稳定 UUID（公共 API 字符串）；独立维护可读的内部物料、项目、库位编号。统一 UTC 时间、界面按设置时区显示。历史业务引用对象优先归档而非硬删除。
 
-> V0.2.0 实际落地的 schema 以 Alembic head `f93d81d608cb` 为准（从 V0.1.0 head `372e7769954c` 升级）。V0.1.0 已将 `parts.quantity_scale`、`mpn_normalized`、参数模板的 `scale/min_value/max_value` 等字段加入，并创建 `user_sessions`、`oidc_states`、`app_settings`、`code_sequences` 等基础设施表；V0.2.0 新增 `projects`、`boms`、`bom_versions`、`bom_items`、`purchase_requests`、`purchase_orders`、`purchase_items`、`purchase_allocations`、`receipts`、`receipt_items`，扩展 `alternative_parts` 与 `stock_movements`（`project_id`、`bom_version_id`、`receipt_item_id`），并允许 `import_jobs.type='bom'`。`api_credentials` 仍仅是 V1.0.0 设计，未创建；最终字段以迁移和模型代码为准。
+> V1.0.0 实际落地的 schema 以 Alembic head `b1e4f7a9c2d3` 为准（从 V0.2.0 head `f93d81d608cb` 升级，V0.1.0 head 为 `372e7769954c`）。V0.1.0 已将 `parts.quantity_scale`、`mpn_normalized`、参数模板的 `scale/min_value/max_value` 等字段加入，并创建 `user_sessions`、`oidc_states`、`app_settings`、`code_sequences` 等基础设施表；V0.2.0 新增 `projects`、`boms`、`bom_versions`、`bom_items`、`purchase_requests`、`purchase_orders`、`purchase_items`、`purchase_allocations`、`receipts`、`receipt_items`，扩展 `alternative_parts` 与 `stock_movements`（`project_id`、`bom_version_id`、`receipt_item_id`），并允许 `import_jobs.type='bom'`。V1.0.0 新增 `api_tokens`、`external_data_records` 及 `parts.status`、`stock_movements.occurred_at` 索引。供应商凭据只从环境变量/密钥文件读取，**没有** `api_credentials` 明文凭据表；Provider 非敏感配置和最近状态保存在 `app_settings`。最终字段以迁移和模型代码为准。
 
 | 表 | 主要字段（略去通用 created_at / updated_at） | 约束 |
 |---|---|---|
@@ -176,7 +176,8 @@ erDiagram
 | roles / user_roles | id,name / user_id,role_id | 角色关联唯一 |
 | audit_logs | id,actor_id,action,target_type,target_id,summary,request_id,occurred_at,result | 不记录秘密值 |
 | import_jobs | id,type,status,source_hash,policy_json,result_json,actor_id | type 支持 parts/opening_stock/bom；预览、确认、错误与重试记录 |
-| api_credentials | id,provider,secret_ref,status,config_json | 仅引用密钥或受保护值 |
+| api_tokens | id,user_id,name,token_hash,token_prefix,scopes_json,expires_at,last_used_at,revoked_at,created_by | 仅保存 SHA-256 摘要和元数据；撤销/过期/用户禁用即失效 |
+| external_data_records | id,part_id,provider,external_id,source_url,queried_at,applied_at,applied_by,action,applied_fields_json | 仅记录应用来源元数据与字段名，不保存供应商原始载荷/价格 |
 
 后续经确认才能增加 stock_reservations、notification_events。当前模型不含价格、币种、成本、扫码标签等表或字段。
 
@@ -185,7 +186,7 @@ erDiagram
 - 数量固定精度；建议 BIGINT 原子计量单位（例如 pcs 的 scale 为 1，耗材按约定精度）。定义溢出、舍入及换算规则，不使用二进制浮点作为库存记账值。
 - 数值参数使用标准单位及可控标度整数；如果选用 NUMERIC/Decimal，必须验证两数据库行为一致。API 以字符串 Decimal 与明确单位表达高精度值。
 - 不可在有历史库存的物料上任意切换基础单位；必须经明确迁移规则。
-- 索引建议：parts/internal_code、规范化 MPN、category_id、manufacturer_id；stock_items/lot_id+location_id；stock_lots/part_id；movements/stock_item_id+occurred_at；parameter_values/definition_id+规范值；purchase_items/part_id；bom_items/part_id。
+- 索引：parts/internal_code、规范化 MPN、category_id、manufacturer_id、status；stock_items/lot_id+location_id；stock_lots/part_id；movements/stock_item_id+occurred_at、occurred_at、project_id、receipt_item_id、actor_id；parameter_values/definition_id+规范值；purchase_items/part_id；bom_items/part_id；api_tokens/user_id；external_data_records/part_id、provider+external_id。V1.0.0 性能测试后对物料搜索的标签条件与计数查询做了避免不必要关联的优化，结果见验收报告。
 - 首版采用可移植的索引检索、组合筛选和分页；暂不依赖 SQLite/PG 专有全文检索实现。
 
 ## 5. 事务与业务计算
@@ -255,7 +256,7 @@ sequenceDiagram
 
 ## 6. 接口、认证及安全
 
-统一采用 REST API（`/api/v1`）、原生 OIDC 及本地管理员、RBAC。V0.2.0 在 `material.edit`、`inventory.write`、`system.admin` 之外增加 `bom.write` 与 `purchase.write`；Admin/Editor 可维护 BOM 与采购，Operator/Viewer 对 BOM/采购只读，Operator 仍保留库存写入以执行项目领用。详细契约见 [api.md](api.md)，安全要求及角色映射见 [security.md](security.md)。附件安全预览只根据实际字节识别光栅图片与 PDF，其他文件和外部链接不会内联渲染。
+统一采用 REST API（`/api/v1`）、原生 OIDC 及本地管理员、RBAC。V0.2.0 在 `material.edit`、`inventory.write`、`system.admin` 之外增加 `bom.write` 与 `purchase.write`；Admin/Editor 可维护 BOM 与采购，Operator/Viewer 对 BOM/采购只读，Operator 仍保留库存写入以执行项目领用。V1.0.0 增加 Bearer API Token：Scope 与角色权限取交集，按请求路径族和权限双层检查，不能访问系统管理/用户/审计/令牌管理/Provider 配置；Token 管理仅 Cookie 会话可用。详细契约见 [api.md](api.md)，安全要求及角色映射见 [security.md](security.md)。附件安全预览只根据实际字节识别光栅图片与 PDF，其他文件和外部链接不会内联渲染。
 
 ## 7. 部署与运维
 
@@ -265,7 +266,7 @@ sequenceDiagram
 
 ```text
 partstow/
-├── backend/                   # 后端，V0.2.0 开发树
+├── backend/                   # 后端，V1.0.0 开发树
 │   ├── app/
 │   │   ├── core/
 │   │   ├── api/v1/
@@ -276,11 +277,15 @@ partstow/
 │   │   │   ├── purchase/
 │   │   │   ├── attachment/
 │   │   │   ├── import_export/
-│   │   │   └── integration/
+│   │   │   ├── auth/          # 会话、OIDC、RBAC、API Token
+│   │   │   ├── external/      # Provider、DigiKey、候选/对比/应用/来源
+│   │   │   ├── system/        # 设置、状态、备份
+│   │   │   └── report/        # 搜索与仪表盘
 │   │   └── infrastructure/
 │   ├── migrations/
+│   ├── scripts/               # QA 性能基准与备份恢复演练脚本
 │   └── tests/
-├── frontend/                  # 前端，V0.2.0 开发树
+├── frontend/                  # 前端，V1.0.0 开发树
 │   ├── src/
 │   │   ├── api/
 │   │   ├── components/

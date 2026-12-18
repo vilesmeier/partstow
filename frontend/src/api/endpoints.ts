@@ -7,6 +7,9 @@ import type {
   AlternativePartCreate,
   AlternativePartUpdate,
   AlternativePartView,
+  ApiTokenCreate,
+  ApiTokenCreated,
+  ApiTokenView,
   AttachmentView,
   AuditLogView,
   AuthMe,
@@ -26,6 +29,18 @@ import type {
   CategoryView,
   DashboardView,
   DuplicateCandidateView,
+  ExternalApplyRequest,
+  ExternalApplyResponse,
+  ExternalCandidate,
+  ExternalCompareRequest,
+  ExternalCompareResponse,
+  ExternalMapRequest,
+  ExternalMapResponse,
+  ExternalPartCreateRequest,
+  ExternalProviderConfigUpdate,
+  ExternalProviderInfo,
+  ExternalSearchParams,
+  ExternalSearchResponse,
   ImportCommitResponse,
   ImportJobView,
   ImportOptions,
@@ -60,6 +75,7 @@ import type {
   ProjectOwnerOptionView,
   ProjectUpdate,
   ProjectView,
+  ProviderTestResult,
   PublicMeta,
   PurchaseMergePreview,
   PurchaseMergeRequest,
@@ -692,4 +708,50 @@ export const systemApi = {
         sort: params.sort,
       }),
     }),
+}
+
+// ---------------------------------------------------------------- API tokens
+export const apiTokensApi = {
+  list: (params: { all?: boolean; user_id?: string } = {}) =>
+    request<ApiTokenView[]>('/api-tokens', {
+      query: q({ all: params.all ? true : undefined, user_id: params.user_id }),
+    }),
+  create: (payload: ApiTokenCreate) =>
+    request<ApiTokenCreated>('/api-tokens', { method: 'POST', json: payload }),
+  revoke: (tokenId: string) =>
+    request<ApiTokenView>(`/api-tokens/${tokenId}/revoke`, { method: 'POST' }),
+}
+
+// ---------------------------------------------------------------- external providers
+export const externalApi = {
+  providers: () => request<ExternalProviderInfo[]>('/external/providers'),
+  updateProvider: (provider: string, payload: ExternalProviderConfigUpdate) =>
+    request<ExternalProviderInfo>(`/external/providers/${provider}`, {
+      method: 'PATCH',
+      json: payload,
+    }),
+  testProvider: (provider: string) =>
+    request<ProviderTestResult>(`/external/providers/${provider}/test`, { method: 'POST' }),
+  search: (params: ExternalSearchParams) =>
+    request<ExternalSearchResponse>('/external/search', {
+      query: q({
+        provider: params.provider,
+        mpn: params.mpn,
+        sku: params.sku,
+        keyword: params.keyword,
+        manufacturer: params.manufacturer,
+        page: params.page,
+        page_size: params.page_size,
+      }),
+    }),
+  detail: (provider: string, externalId: string) =>
+    request<ExternalCandidate>(`/external/${provider}/items/${encodeURIComponent(externalId)}`),
+  mapParameters: (payload: ExternalMapRequest) =>
+    request<ExternalMapResponse>('/external/map', { method: 'POST', json: payload }),
+  compare: (payload: ExternalCompareRequest) =>
+    request<ExternalCompareResponse>('/external/compare', { method: 'POST', json: payload }),
+  apply: (payload: ExternalApplyRequest) =>
+    request<ExternalApplyResponse>('/external/apply', { method: 'POST', json: payload }),
+  createPart: (payload: ExternalPartCreateRequest) =>
+    request<ExternalApplyResponse>('/external/parts', { method: 'POST', json: payload }),
 }

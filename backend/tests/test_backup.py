@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
@@ -13,19 +14,22 @@ from app.core.config import Settings
 from app.core.db import Database
 from app.core.errors import ConflictError
 from app.models import (
+    ApiToken,
     Attachment,
     BomItem,
     BomVersion,
+    ExternalDataRecord,
     Part,
     Project,
     PurchaseOrder,
     PurchaseRequest,
     StockItem,
+    User,
 )
 from app.modules.system.backup import BackupService
 
 
-def seed_backup_source(auth_client: TestClient) -> dict:
+def seed_backup_source(auth_client: TestClient, db: Database) -> dict:
     category = auth_client.post("/api/v1/categories", json={"code": "BAK", "name": "Backup"})
     assert category.status_code == 201, category.text
     part = auth_client.post(
@@ -104,6 +108,26 @@ def seed_backup_source(auth_client: TestClient) -> dict:
         files={"file": ("backup.txt", b"backup-content", "text/plain")},
     )
     assert upload.status_code == 201, upload.text
+    token = auth_client.post(
+        "/api/v1/api-tokens",
+        json={"name": "backup-token", "scopes": ["materials:read"]},
+    )
+    assert token.status_code == 200, token.text
+    with db.session() as session:
+        session.add(
+            ExternalDataRecord(
+                part_id=part.json()["id"],
+                provider="digikey",
+                external_id="311-10.0KHRCT-ND",
+                source_url="https://www.digikey.com/en/products/detail/example",
+                queried_at=datetime.now(UTC),
+                applied_at=datetime.now(UTC),
+                applied_by=session.scalar(select(User.id).where(User.username == "admin")),
+                action="update",
+                applied_fields_json=["mpn", "package"],
+            )
+        )
+        session.commit()
     return {
         "part_id": part.json()["id"],
         "attachment_id": upload.json()["id"],
@@ -111,13 +135,18 @@ def seed_backup_source(auth_client: TestClient) -> dict:
         "bom_version_id": version.json()["id"],
         "request_id": request.json()["id"],
         "order_id": order.json()["id"],
+        "token_id": token.json()["id"],
+        "token_prefix": token.json()["token_prefix"],
+        "token": token.json()["token"],
     }
 
 
-def test_sqlite_backup_and_restore_roundtrip(auth_client: TestClient, db: Database, tmp_path: Path):
+def test_sqlite_backup_and_restore_roundtrip(
+    auth_client: TestClient, db: Database, tmp_path: Path, admin_credentials
+):
     if db.dialect_name != "sqlite":
         pytest.skip("SQLite backup test runs in the --db=sqlite matrix")
-    ids = seed_backup_source(auth_client)
+    ids = seed_backup_source(auth_client, db)
     source_settings = db.settings
     archive = tmp_path / "partstow-backup.tar.gz"
     created = BackupService(source_settings, db).create(archive)
@@ -151,6 +180,8 @@ def test_sqlite_backup_and_restore_roundtrip(auth_client: TestClient, db: Databa
             assert session.scalar(select(func.count()).select_from(BomItem)) == 1
             assert session.scalar(select(func.count()).select_from(PurchaseRequest)) == 1
             assert session.scalar(select(func.count()).select_from(PurchaseOrder)) == 1
+            assert session.scalar(select(func.count()).select_from(ApiToken)) == 1
+            assert session.scalar(select(func.count()).select_from(ExternalDataRecord)) == 1
             restored_order = session.get(PurchaseOrder, ids["order_id"])
             assert restored_order is not None and restored_order.state == "ordered"
             restored_request = session.get(PurchaseRequest, ids["request_id"])
@@ -164,8 +195,33 @@ def test_sqlite_backup_and_restore_roundtrip(auth_client: TestClient, db: Databa
                 target_data / "attachments" / attachment.storage_key[:2] / attachment.storage_key
             )
             assert stored.read_bytes() == b"backup-content"
+            restored_token = session.get(ApiToken, ids["token_id"])
+            assert restored_token is not None
+            assert restored_token.token_prefix == ids["token_prefix"]
+            provenance = session.scalar(select(ExternalDataRecord))
+            assert provenance is not None
+            assert provenance.applied_fields_json == ["mpn", "package"]
     finally:
         restored_db.dispose()
+    from app.main import create_app
+
+    with TestClient(create_app(target_settings)) as restored_client:
+        login = restored_client.post(
+            "/api/v1/auth/local/login",
+            json={
+                "username": admin_credentials.username,
+                "password": admin_credentials.password,
+            },
+        )
+        assert login.status_code == 200, login.text
+        parts = restored_client.get(
+            "/api/v1/parts",
+            headers={"Authorization": f"Bearer {ids['token']}"},
+        )
+        assert parts.status_code == 200, parts.text
+        assert parts.json()["total"] == 1
+        detail = restored_client.get(f"/api/v1/parts/{ids['part_id']}").json()
+        assert detail["external_sources"][0]["provider"] == "digikey"
 
 
 def test_postgresql_backup_and_restore_roundtrip(
@@ -182,7 +238,7 @@ def test_postgresql_backup_and_restore_roundtrip(
 
     pg_bin = Path(pgserver.__file__).parent / "pginstall" / "bin"
     monkeypatch.setenv("PATH", f"{pg_bin}{os.pathsep}{os.environ.get('PATH', '')}")
-    seed_backup_source(auth_client)
+    seed_backup_source(auth_client, db)
     archive = tmp_path / "partstow-backup-pg.tar.gz"
     BackupService(db.settings, db).create(archive)
     assert archive.stat().st_size > 0
@@ -215,6 +271,8 @@ def test_postgresql_backup_and_restore_roundtrip(
                 item = session.scalar(select(StockItem))
                 assert item is not None and item.quantity == 7
                 assert session.scalar(select(func.count()).select_from(Attachment)) == 1
+                assert session.scalar(select(func.count()).select_from(ApiToken)) == 1
+                assert session.scalar(select(func.count()).select_from(ExternalDataRecord)) == 1
         finally:
             restored_db.dispose()
     finally:

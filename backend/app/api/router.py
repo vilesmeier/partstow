@@ -17,11 +17,21 @@ from app.modules.auth.router import (
 from app.modules.auth.router import (
     public_router as auth_public_router,
 )
+from app.modules.auth.token_router import router as api_token_router
 from app.modules.category.router import (
     read_router as category_read_router,
 )
 from app.modules.category.router import (
     write_router as category_write_router,
+)
+from app.modules.external.router import (
+    admin_router as external_admin_router,
+)
+from app.modules.external.router import (
+    read_router as external_read_router,
+)
+from app.modules.external.router import (
+    write_router as external_write_router,
 )
 from app.modules.import_export.router import (
     router as import_export_router,
@@ -72,7 +82,11 @@ for router in (
     system_public_router,
     auth_public_router,
     auth_protected_router,
+    api_token_router,
     system_admin_router,
+    external_admin_router,
+    external_read_router,
+    external_write_router,
     category_read_router,
     category_write_router,
     part_read,

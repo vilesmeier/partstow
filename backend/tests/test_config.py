@@ -110,3 +110,25 @@ def test_timezone_must_be_valid():
 def test_trusted_proxies_are_parsed():
     settings = make_settings(trusted_proxies="127.0.0.1, 10.0.0.0/8 ,")
     assert settings.trusted_proxies_list == ("127.0.0.1", "10.0.0.0/8")
+
+
+def test_digikey_credentials_must_be_configured_together(tmp_path):
+    with pytest.raises(ValidationError, match="digikey_client_id"):
+        make_settings(digikey_client_id="client-id")
+    secret_file = tmp_path / "digikey-secret"
+    secret_file.write_text("client-secret\n", encoding="utf-8")
+    settings = make_settings(digikey_client_id="client-id", digikey_client_secret_file=secret_file)
+    assert settings.digikey_configured is True
+    assert settings.digikey_client_secret == "client-secret"
+
+
+def test_external_api_defaults_are_bounded():
+    settings = make_settings()
+    assert settings.external_api_connect_timeout_seconds == 5
+    assert settings.external_api_request_timeout_seconds == 15
+    assert settings.external_api_max_retries == 2
+    assert settings.external_api_max_page_size == 50
+    with pytest.raises(ValidationError):
+        make_settings(external_api_max_retries=9)
+    with pytest.raises(ValidationError):
+        make_settings(external_api_request_timeout_seconds=0)

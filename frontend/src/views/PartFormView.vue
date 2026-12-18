@@ -6,16 +6,20 @@ import {
   NButton,
   NDynamicTags,
   NInput,
+  NModal,
   NSelect,
   NSpin,
+  NTag,
   useMessage,
 } from 'naive-ui'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 
-import { categoriesApi, directoryApi, partsApi } from '@/api/endpoints'
+import { categoriesApi, directoryApi, externalApi, partsApi } from '@/api/endpoints'
 import type {
   DuplicateCandidateView,
+  ExternalCandidate,
   ManufacturerView,
+  ParameterMapping,
   ParameterDefinitionView,
   ParameterValueInput,
   PartCreate,
@@ -26,8 +30,10 @@ import CategoryTreeSelect from '@/components/CategoryTreeSelect.vue'
 import ErrorAlert from '@/components/ErrorAlert.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import StatusTag from '@/components/StatusTag.vue'
+import ExternalCandidateSearch from '@/components/external/ExternalCandidateSearch.vue'
 import { useMetaStore } from '@/stores/meta'
 import { apiErrorCode } from '@/utils/errors'
+import { formatDateTime } from '@/utils/format'
 
 interface ParameterEntry {
   value: string
@@ -72,6 +78,21 @@ const duplicateCandidates = ref<DuplicateCandidateView[]>([])
 const duplicateLoading = ref(false)
 const duplicateError = ref<unknown>(null)
 
+const externalSearchOpen = ref(false)
+const externalCandidate = ref<ExternalCandidate | null>(null)
+const externalMappings = ref<ParameterMapping[]>([])
+const externalMappingLoading = ref(false)
+const externalMappingError = ref<unknown>(null)
+const externalSelectedParams = ref<number[]>([])
+const externalFieldSelection = reactive({
+  name: true,
+  mpn: true,
+  package: true,
+  description: true,
+  manufacturer: true,
+})
+const externalApplyMessage = ref('')
+
 const isArchived = computed(() => original.value?.status === 'archived')
 const isRevisionConflict = computed(
   () => apiErrorCode(saveError.value) === 'part_revision_conflict',
@@ -97,6 +118,229 @@ const manufacturerOptions = computed(() =>
 const baseUnitOptions = computed(() =>
   meta.inventoryUnitSuggestions.map((unit) => ({ label: unit, value: unit })),
 )
+
+function normalizePartyName(value: string | null | undefined): string {
+  return (value ?? '')
+    .normalize('NFKC')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLowerCase()
+}
+
+function safeExternalUrl(value: string | null): string | null {
+  if (!value) return null
+  return /^https?:\/\//i.test(value) ? value : null
+}
+
+const externalMappingStatusLabels: Record<string, string> = {
+  ready: '可映射',
+  not_mapped: '无对应参数',
+  unit_unknown: '单位缺失',
+  unit_incompatible: '单位冲突',
+  type_mismatch: '类型不匹配',
+  precision_overflow: '精度超限',
+  value_not_allowed: '值不符合约束',
+  empty_external_value: '外部值为空',
+}
+
+const matchingManufacturer = computed<ManufacturerView | null>(() => {
+  const name = externalCandidate.value?.manufacturer
+  if (!name) return null
+  return (
+    manufacturers.value.find(
+      (item) =>
+        item.status === 'active' &&
+        normalizePartyName(item.name) === normalizePartyName(name),
+    ) ?? null
+  )
+})
+
+const readyExternalMappings = computed(() =>
+  externalMappings.value.filter((mapping) => mapping.selectable),
+)
+
+const selectedExternalFieldCount = computed(() => {
+  const candidate = externalCandidate.value
+  if (!candidate) return 0
+  let count = 0
+  if (externalFieldSelection.name && candidate.name) count += 1
+  if (externalFieldSelection.mpn && candidate.mpn) count += 1
+  if (externalFieldSelection.package && candidate.package) count += 1
+  if (externalFieldSelection.description && candidate.description) count += 1
+  if (
+    externalFieldSelection.manufacturer &&
+    candidate.manufacturer &&
+    matchingManufacturer.value
+  ) {
+    count += 1
+  }
+  return count
+})
+
+function openExternalSearch(): void {
+  externalSearchOpen.value = true
+}
+
+function clearExternalCandidate(): void {
+  externalCandidate.value = null
+  externalMappings.value = []
+  externalSelectedParams.value = []
+  externalMappingError.value = null
+  externalApplyMessage.value = ''
+  externalSearchOpen.value = false
+}
+
+async function refreshExternalMappings(resetSelection = true): Promise<void> {
+  externalMappingError.value = null
+  const candidate = externalCandidate.value
+  if (resetSelection) externalSelectedParams.value = []
+  externalMappings.value = []
+  if (!candidate?.snapshot_id || !form.category_id) {
+    externalMappingLoading.value = false
+    return
+  }
+  externalMappingLoading.value = true
+  try {
+    const mapped = await externalApi.mapParameters({
+      snapshot_id: candidate.snapshot_id,
+      category_id: form.category_id,
+    })
+    externalMappings.value = mapped.parameters
+    if (resetSelection) {
+      externalSelectedParams.value = mapped.parameters
+        .filter((mapping) => mapping.selectable && mapping.equal !== true)
+        .map((mapping) => mapping.candidate_index)
+    }
+  } catch (err) {
+    externalMappingError.value = err
+    externalMappings.value = []
+  } finally {
+    externalMappingLoading.value = false
+  }
+}
+
+function onExternalCandidateSelected(candidate: ExternalCandidate): void {
+  externalCandidate.value = candidate
+  externalFieldSelection.name = true
+  externalFieldSelection.mpn = true
+  externalFieldSelection.package = true
+  externalFieldSelection.description = true
+  externalFieldSelection.manufacturer = true
+  externalApplyMessage.value = ''
+  externalSearchOpen.value = false
+  void refreshExternalMappings(true)
+}
+
+function toggleExternalParam(index: number, selectable: boolean): void {
+  if (!selectable) return
+  const current = externalSelectedParams.value
+  externalSelectedParams.value = current.includes(index)
+    ? current.filter((item) => item !== index)
+    : [...current, index]
+}
+
+function applyExternalCandidate(): void {
+  const candidate = externalCandidate.value
+  if (!candidate) return
+  let applied = 0
+  if (externalFieldSelection.name && candidate.name) {
+    form.name = candidate.name
+    applied += 1
+  }
+  if (externalFieldSelection.mpn && candidate.mpn) {
+    form.mpn = candidate.mpn
+    applied += 1
+  }
+  if (externalFieldSelection.package && candidate.package) {
+    form.package = candidate.package
+    applied += 1
+  }
+  if (externalFieldSelection.description && candidate.description) {
+    form.description = candidate.description
+    applied += 1
+  }
+  if (externalFieldSelection.manufacturer && matchingManufacturer.value) {
+    form.manufacturer_id = matchingManufacturer.value.id
+    applied += 1
+  }
+  for (const index of externalSelectedParams.value) {
+    const mapping = externalMappings.value.find((item) => item.candidate_index === index)
+    if (!mapping || !mapping.selectable || !mapping.definition_id) continue
+    const definition = parameterDefs.value.find((item) => item.id === mapping.definition_id)
+    if (!definition) continue
+    const entry = paramEntry(definition.id)
+    if (definition.data_type === 'boolean') {
+      entry.value = mapping.converted_value === 'true' ? 'true' : 'false'
+    } else {
+      entry.value = mapping.converted_value ?? ''
+    }
+    if (definition.data_type === 'number') {
+      entry.unit = mapping.unit ?? definition.base_unit ?? null
+    }
+    applied += 1
+  }
+  externalApplyMessage.value = applied
+    ? `已填入 ${applied} 项。请核对分类、必填字段、单位与数值后提交；未勾选的内容不会写入。`
+    : '没有可填入的字段，请检查勾选或先选择分类以映射参数。'
+  if (
+    externalFieldSelection.manufacturer &&
+    candidate.manufacturer &&
+    !matchingManufacturer.value
+  ) {
+    message.warning(
+      `本地制造商目录中没有“${candidate.manufacturer}”，请先在目录中创建或手工选择制造商`,
+    )
+  }
+}
+
+function collectAppliedExternalFields(): string[] {
+  const candidate = externalCandidate.value
+  if (!candidate) return []
+  const same = (left: string | null | undefined, right: string | null | undefined): boolean =>
+    (left ?? '').trim() === (right ?? '').trim()
+  const result: string[] = []
+  if (candidate.name && same(form.name, candidate.name)) result.push('name')
+  if (candidate.mpn && same(form.mpn, candidate.mpn)) result.push('mpn')
+  if (candidate.package && same(form.package, candidate.package)) result.push('package')
+  if (candidate.description && same(form.description, candidate.description)) {
+    result.push('description')
+  }
+  if (
+    candidate.manufacturer &&
+    matchingManufacturer.value &&
+    form.manufacturer_id === matchingManufacturer.value.id
+  ) {
+    result.push('manufacturer')
+  }
+  for (const mapping of externalMappings.value) {
+    if (
+      mapping.status !== 'ready' ||
+      !mapping.definition_id ||
+      !externalSelectedParams.value.includes(mapping.candidate_index)
+    ) {
+      continue
+    }
+    const definition = parameterDefs.value.find((item) => item.id === mapping.definition_id)
+    if (!definition) continue
+    const entry = paramValues.value[definition.id]
+    if (!entry) continue
+    if (definition.data_type === 'boolean') {
+      if ((entry.value === 'true') === (mapping.converted_value === 'true')) {
+        result.push(`parameters:${mapping.candidate_key}`)
+      }
+    } else if (definition.data_type === 'number') {
+      if (
+        same(entry.value, mapping.converted_value) &&
+        (entry.unit ?? definition.base_unit) === (mapping.unit ?? definition.base_unit)
+      ) {
+        result.push(`parameters:${mapping.candidate_key}`)
+      }
+    } else if (same(entry.value, mapping.converted_value)) {
+      result.push(`parameters:${mapping.candidate_key}`)
+    }
+  }
+  return [...new Set(result)]
+}
 
 function goBack(): void {
   if (isEdit.value && partId.value) {
@@ -291,6 +535,7 @@ async function onCategoryChange(value: string | null): Promise<void> {
   form.category_id = value
   saveError.value = null
   await loadParameterDefs(value)
+  if (externalCandidate.value) await refreshExternalMappings(true)
 }
 
 function buildParameters(): ParameterValueInput[] | null {
@@ -376,7 +621,20 @@ async function save(): Promise<void> {
       message.success('物料已保存')
     } else {
       const payload: PartCreate = { ...common, internal_code: form.internal_code.trim() || null }
-      saved = await partsApi.create(payload)
+      const appliedFields = collectAppliedExternalFields()
+      if (
+        externalCandidate.value?.snapshot_id &&
+        appliedFields.length > 0
+      ) {
+        const created = await externalApi.createPart({
+          snapshot_id: externalCandidate.value.snapshot_id,
+          part: payload,
+          applied_fields: appliedFields,
+        })
+        saved = created.part
+      } else {
+        saved = await partsApi.create(payload)
+      }
       message.success('物料已创建')
     }
     await router.replace({ name: 'part-detail', params: { id: saved.id } })
@@ -429,6 +687,210 @@ onMounted(async () => {
       <NAlert v-if="isArchived" type="warning" :bordered="false">
         该物料已归档，需先恢复后才能编辑。
       </NAlert>
+
+      <div v-if="!isEdit" class="ps-card">
+        <div class="ps-section-title">
+          <span>从外部物料导入（可选）</span>
+          <NButton size="small" type="primary" @click="openExternalSearch">
+            查询外部候选
+          </NButton>
+        </div>
+        <div v-if="!externalCandidate" class="ps-muted">
+          可按 MPN、供应商 SKU 或关键词查询外部候选。查询失败或 Provider 不可用时仍可手工建档；
+          外部信息必须经你逐字段确认后填入表单，不会自动覆盖或自动创建参数模板。
+        </div>
+        <div v-else class="ps-stack" style="gap: 12px">
+          <div class="ps-hint-box">
+            <div class="ps-row" style="justify-content: space-between">
+              <strong>
+                {{ externalCandidate.mpn ?? externalCandidate.external_id }}
+                <span class="ps-muted">{{ externalCandidate.manufacturer ?? '未知制造商' }}</span>
+              </strong>
+              <NButton size="small" @click="clearExternalCandidate">移除候选</NButton>
+            </div>
+            <div class="ps-muted">
+              来源 {{ externalCandidate.provider }} · {{ externalCandidate.source ?? 'Provider 数据' }}
+              · 外部 ID <span class="ps-mono">{{ externalCandidate.external_id }}</span>
+              · 查询时间 {{ formatDateTime(externalCandidate.queried_at) }}
+            </div>
+            <div v-if="externalCandidate.name" style="margin-top: 4px">
+              {{ externalCandidate.name }}
+            </div>
+            <div v-if="externalCandidate.datasheet_url || externalCandidate.product_url" class="ps-row" style="justify-content: flex-start; gap: 12px; margin-top: 4px">
+              <a
+                v-if="safeExternalUrl(externalCandidate.datasheet_url)"
+                class="ps-link"
+                :href="safeExternalUrl(externalCandidate.datasheet_url) ?? undefined"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Datasheet
+              </a>
+              <a
+                v-if="safeExternalUrl(externalCandidate.product_url)"
+                class="ps-link"
+                :href="safeExternalUrl(externalCandidate.product_url) ?? undefined"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                产品页面
+              </a>
+              <span class="ps-muted">资料链接可在物料创建后于详情页确认关联为外部链接附件。</span>
+            </div>
+          </div>
+
+          <div>
+            <div class="ps-field-label">选择要导入的字段</div>
+            <div class="ps-scope-grid">
+              <label class="ps-scope-option">
+                <input
+                  v-model="externalFieldSelection.name"
+                  class="ps-checkbox"
+                  type="checkbox"
+                  :disabled="!externalCandidate.name"
+                >
+                <span>
+                  <strong>名称</strong>
+                  <span class="ps-muted"> · {{ externalCandidate.name ?? '外部未提供' }}</span>
+                </span>
+              </label>
+              <label class="ps-scope-option">
+                <input
+                  v-model="externalFieldSelection.mpn"
+                  class="ps-checkbox"
+                  type="checkbox"
+                  :disabled="!externalCandidate.mpn"
+                >
+                <span>
+                  <strong>MPN</strong>
+                  <span class="ps-muted ps-mono"> · {{ externalCandidate.mpn ?? '外部未提供' }}</span>
+                </span>
+              </label>
+              <label class="ps-scope-option">
+                <input
+                  v-model="externalFieldSelection.manufacturer"
+                  class="ps-checkbox"
+                  type="checkbox"
+                  :disabled="!externalCandidate.manufacturer || !matchingManufacturer"
+                >
+                <span>
+                  <strong>制造商</strong>
+                  <span class="ps-muted">
+                    · {{ externalCandidate.manufacturer ?? '外部未提供' }}
+                    <template v-if="externalCandidate.manufacturer">
+                      （{{ matchingManufacturer ? `本地匹配：${matchingManufacturer.name}` : '本地目录无匹配，需先创建' }}）
+                    </template>
+                  </span>
+                </span>
+              </label>
+              <label class="ps-scope-option">
+                <input
+                  v-model="externalFieldSelection.package"
+                  class="ps-checkbox"
+                  type="checkbox"
+                  :disabled="!externalCandidate.package"
+                >
+                <span>
+                  <strong>封装</strong>
+                  <span class="ps-muted"> · {{ externalCandidate.package ?? '外部未提供' }}</span>
+                </span>
+              </label>
+              <label class="ps-scope-option">
+                <input
+                  v-model="externalFieldSelection.description"
+                  class="ps-checkbox"
+                  type="checkbox"
+                  :disabled="!externalCandidate.description"
+                >
+                <span>
+                  <strong>描述</strong>
+                  <span class="ps-muted"> · {{ externalCandidate.description ?? '外部未提供' }}</span>
+                </span>
+              </label>
+            </div>
+          </div>
+
+          <div>
+            <div class="ps-field-label">技术参数映射（只映射到当前分类已有的参数模板）</div>
+            <div v-if="!form.category_id" class="ps-muted">
+              请先选择分类，系统会按该分类及上级分类的参数模板显示可映射项。
+            </div>
+            <div v-else-if="externalMappingLoading" class="ps-muted">正在映射参数…</div>
+            <ErrorAlert v-else :error="externalMappingError" title="参数映射失败" />
+            <template v-if="form.category_id && !externalMappingLoading && !externalMappingError">
+              <div v-if="!externalMappings.length" class="ps-muted">
+                外部候选没有可映射的技术参数。
+              </div>
+              <div v-else class="ps-table-wrap" style="margin-top: 6px">
+                <table class="ps-table">
+                  <thead>
+                    <tr>
+                      <th>选择</th>
+                      <th>外部参数</th>
+                      <th>外部原值</th>
+                      <th>本地参数</th>
+                      <th>映射结果</th>
+                      <th>状态</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="mapping in externalMappings" :key="mapping.candidate_index">
+                      <td>
+                        <input
+                          class="ps-checkbox"
+                          type="checkbox"
+                          :aria-label="`选择参数 ${mapping.candidate_label}`"
+                          :checked="externalSelectedParams.includes(mapping.candidate_index)"
+                          :disabled="!mapping.selectable"
+                          @change="toggleExternalParam(mapping.candidate_index, mapping.selectable)"
+                        >
+                      </td>
+                      <td>
+                        <div>{{ mapping.candidate_label }}</div>
+                        <div class="ps-muted ps-mono">{{ mapping.candidate_key }}</div>
+                      </td>
+                      <td class="ps-wrap">{{ mapping.raw_value }}</td>
+                      <td>
+                        <div>{{ mapping.definition_label ?? '—' }}</div>
+                        <div class="ps-muted ps-mono">{{ mapping.definition_key ?? '无匹配定义' }}</div>
+                      </td>
+                      <td>
+                        <span v-if="mapping.converted_value !== null">
+                          {{ mapping.converted_value }} {{ mapping.unit ?? '' }}
+                        </span>
+                        <span v-else class="ps-muted">—</span>
+                      </td>
+                      <td class="ps-wrap">
+                        <NTag
+                          size="small"
+                          :type="mapping.status === 'ready' ? 'success' : mapping.status === 'unit_incompatible' || mapping.status === 'type_mismatch' ? 'error' : 'warning'"
+                          :bordered="false"
+                        >
+                          {{ externalMappingStatusLabels[mapping.status] ?? mapping.status }}
+                        </NTag>
+                        <div v-if="mapping.reason" class="ps-muted">{{ mapping.reason }}</div>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </template>
+          </div>
+
+          <div class="ps-actions">
+            <NButton type="primary" :disabled="externalMappingLoading" @click="applyExternalCandidate">
+              将所选字段和参数填入表单
+            </NButton>
+            <span class="ps-muted">
+              已选 {{ selectedExternalFieldCount }} 个字段与 {{ externalSelectedParams.length }} 个参数；
+              提交时会记录外部来源。
+            </span>
+          </div>
+          <NAlert v-if="externalApplyMessage" type="success" :bordered="false">
+            {{ externalApplyMessage }}
+          </NAlert>
+        </div>
+      </div>
 
       <div class="ps-card">
         <div class="ps-section-title">
@@ -638,5 +1100,17 @@ onMounted(async () => {
         <NButton @click="goBack">取消</NButton>
       </div>
     </div>
+
+    <NModal
+      v-model:show="externalSearchOpen"
+      preset="card"
+      title="查询外部物料候选"
+      :style="{ width: 'min(1080px, calc(100vw - 24px))' }"
+    >
+      <ExternalCandidateSearch
+        action-label="填入表单"
+        @select="onExternalCandidateSelected"
+      />
+    </NModal>
   </div>
 </template>

@@ -1,16 +1,23 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { NAlert, NButton, NPagination, NTag, useDialog, useMessage } from 'naive-ui'
+import { NAlert, NButton, NModal, NPagination, NTag, useDialog, useMessage } from 'naive-ui'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 
 import { inventoryApi, partsApi } from '@/api/endpoints'
-import type { MovementView, PartDetail, PartParameterValueView } from '@/api/types'
+import type {
+  ExternalCandidate,
+  MovementView,
+  PartDetail,
+  PartParameterValueView,
+} from '@/api/types'
 import ErrorAlert from '@/components/ErrorAlert.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import AlternativePartsPanel from '@/components/part/AlternativePartsPanel.vue'
 import AttachmentPanel from '@/components/part/AttachmentPanel.vue'
 import SupplierPartsPanel from '@/components/part/SupplierPartsPanel.vue'
+import ExternalCandidateSearch from '@/components/external/ExternalCandidateSearch.vue'
+import ExternalCompareModal from '@/components/external/ExternalCompareModal.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useMetaStore } from '@/stores/meta'
 import {
@@ -32,6 +39,11 @@ const loading = ref(false)
 const error = ref<unknown>(null)
 const actionError = ref<unknown>(null)
 const canEdit = computed(() => auth.hasPermission('material.edit'))
+
+const externalSearchOpen = ref(false)
+const externalCandidate = ref<ExternalCandidate | null>(null)
+const compareOpen = ref(false)
+const attachmentRefreshKey = ref(0)
 
 const issueMovements = ref<MovementView[]>([])
 const issueTotal = ref(0)
@@ -88,6 +100,30 @@ async function loadIssueHistory(nextPage = issuePage.value): Promise<void> {
 
 function onIssuePage(next: number): void {
   void loadIssueHistory(next)
+}
+
+function openExternalSearch(): void {
+  externalSearchOpen.value = true
+}
+
+function onExternalCandidateSelected(candidate: ExternalCandidate): void {
+  externalCandidate.value = candidate
+  externalSearchOpen.value = false
+  compareOpen.value = true
+}
+
+function onExternalApplied(updated: PartDetail): void {
+  part.value = updated
+  compareOpen.value = false
+}
+
+function onLinksUpdated(): void {
+  attachmentRefreshKey.value += 1
+}
+
+function externalUrl(value: string | null): string | null {
+  if (!value) return null
+  return /^https?:\/\//i.test(value) ? value : null
 }
 
 function confirmArchive(): void {
@@ -165,6 +201,13 @@ onMounted(() => {
           @click="router.push({ name: 'part-edit', params: { id: part.id } })"
         >
           编辑
+        </NButton>
+        <NButton
+          v-if="canEdit && part && part.status !== 'archived'"
+          size="small"
+          @click="openExternalSearch"
+        >
+          外部信息更新
         </NButton>
         <NButton v-if="canEdit && part" size="small" @click="confirmArchive">
           {{ part.status === 'archived' ? '恢复' : '归档' }}
@@ -510,6 +553,66 @@ onMounted(() => {
 
       <AlternativePartsPanel :part-id="part.id" :can-edit="canEdit" />
 
+      <div class="ps-card">
+        <div class="ps-section-title">
+          <span>外部数据来源</span>
+          <span class="ps-muted">{{ part.external_sources.length }} 条人工确认记录</span>
+        </div>
+        <div v-if="part.external_sources.length" class="ps-table-wrap">
+          <table class="ps-table">
+            <thead>
+              <tr>
+                <th>应用时间</th>
+                <th>Provider / 外部 ID</th>
+                <th>来源页面</th>
+                <th>查询时间</th>
+                <th>操作</th>
+                <th>操作者</th>
+                <th>应用字段</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="source in part.external_sources" :key="source.id">
+                <td class="ps-nowrap">{{ formatDateTime(source.applied_at) }}</td>
+                <td>
+                  <div>{{ source.provider }}</div>
+                  <div class="ps-muted ps-mono">{{ source.external_id }}</div>
+                </td>
+                <td class="ps-wrap">
+                  <a
+                    v-if="externalUrl(source.source_url)"
+                    class="ps-link"
+                    :href="externalUrl(source.source_url) ?? undefined"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    {{ source.source_url }}
+                  </a>
+                  <span v-else class="ps-muted">—</span>
+                </td>
+                <td class="ps-nowrap">{{ formatDateTime(source.queried_at) }}</td>
+                <td>{{ source.action === 'create' ? '建档' : '更新' }}</td>
+                <td>{{ source.applied_by_username ?? '—' }}</td>
+                <td class="ps-wrap">
+                  <NTag
+                    v-for="field in source.applied_fields"
+                    :key="field"
+                    size="small"
+                    :bordered="false"
+                    style="margin: 1px"
+                  >
+                    {{ field }}
+                  </NTag>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div v-else class="ps-empty">
+          尚未应用外部供应商数据。外部信息必须经过人工逐字段确认后才会写入。
+        </div>
+      </div>
+
       <SupplierPartsPanel
         :part-id="part.id"
         :supplier-parts="part.supplier_parts"
@@ -518,11 +621,33 @@ onMounted(() => {
       />
 
       <AttachmentPanel
+        :key="attachmentRefreshKey"
         :part-id="part.id"
         :can-edit="canEdit"
         :max-size="meta.uploadMaxSize"
         :allowed-extensions="meta.allowedExtensions"
       />
     </template>
+
+    <NModal
+      v-model:show="externalSearchOpen"
+      preset="card"
+      title="查询外部物料"
+      :style="{ width: 'min(1080px, calc(100vw - 24px))' }"
+    >
+      <ExternalCandidateSearch
+        action-label="用于对比"
+        @select="onExternalCandidateSelected"
+      />
+    </NModal>
+
+    <ExternalCompareModal
+      v-if="part"
+      v-model:show="compareOpen"
+      :part="part"
+      :candidate="externalCandidate"
+      @applied="onExternalApplied"
+      @links-updated="onLinksUpdated"
+    />
   </div>
 </template>

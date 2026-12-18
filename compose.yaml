@@ -1,8 +1,12 @@
 services:
   partstow:
     build: .
-    image: partstow:0.2.0-dev
+    image: partstow:1.0.0
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     env_file:
       - .env
     environment:

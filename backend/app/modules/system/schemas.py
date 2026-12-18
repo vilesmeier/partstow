@@ -24,6 +24,7 @@ class PublicMeta(BaseModel):
     upload_max_size: int
     allowed_extensions: list[str]
     import_max_rows: int
+    api_scopes: list[dict[str, str]]
 
 
 class SystemStatus(BaseModel):

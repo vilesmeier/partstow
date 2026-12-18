@@ -6,7 +6,7 @@ A lightweight, self-hosted parts inventory, BOM, and procurement management syst
 
 PartStow 是面向电子硬件研发、电力电子、嵌入式系统及小型科研团队的轻量级、自托管物料管理系统。目标是把技术参数、物料库存、项目 BOM、缺料分析、采购和收货入库联系起来，而不引入完整 ERP 的复杂性。
 
-> **当前状态：V0.2.0 Workflow（P1）已在开发树实现，待完整验收。** 项目、版本化 BOM、缺料、采购需求/订单/分批收货、项目领用、替代料、附件安全预览、业务导出和对应 Vue 页面已落地。未创建 v0.2.0 tag、未推送、未发布镜像；Docker 镜像构建尚未在当前环境实机验证，OIDC 已用真实 Authelia 4.39.28 独立 TLS 实例验证登录/退出/映射，Docker 与反向代理组合部署待验证。本文不把开发成果表述为正式发布。范围与验收以 [PRD](docs/PRD.md)、[FEATURES](docs/FEATURES.md)、[ROADMAP](docs/ROADMAP.md) 与 [实现状态](docs/implementation-status.md) 为准。
+> **当前状态：V1.0.0 Stable（P2）已按维护者授权提交、推送并创建/推送 tag `v1.0.0`；未发布 Docker 镜像或 Release 产物。** 外部物料 Provider 适配层、DigiKey 适配器（真实凭据联网验收待提供授权）、外部候选人工确认/来源追溯、API Token 与 Scope、系统管理页、双库迁移、性能基准与 SQLite/PostgreSQL 完整恢复演练已落地；P0/P1 回归通过。Docker 镜像构建/容器启动尚未在当前环境实机验证（Docker 守护进程不可用，CI 已配置），真实 Authelia 未在本版本重跑，许可证仍待确定；外部验证门禁未关闭前不发布镜像、不创建 Release。范围与验收以 [PRD](docs/PRD.md)、[FEATURES](docs/FEATURES.md)、[ROADMAP](docs/ROADMAP.md)、[实现状态](docs/implementation-status.md)、[V1.0.0 验收报告](docs/acceptance-v1.0.0.md) 与 [发布说明](RELEASE_NOTES_v1.0.0.md) 为准。
 
 ## V0.1.0 基础能力
 
@@ -27,7 +27,7 @@ PartStow 是面向电子硬件研发、电力电子、嵌入式系统及小型�
 - SQLite 与 PostgreSQL 双库迁移、集成、并发、权限、OIDC、备份恢复测试。
 - `partstow backup create|restore`（SQLite/PostgreSQL）与运维文档。
 
-## V0.2.0 新增能力（开发树）
+## V0.2.0 新增能力
 
 - 项目档案、负责人、代码/EDA/资料链接、归档/恢复；项目下多个 BOM。
 - BOM 草稿/发布/归档、版本复制、行位号/原始字段/独立精度单位、发布快照和人工匹配；已发布版本只读。
@@ -40,14 +40,25 @@ PartStow 是面向电子硬件研发、电力电子、嵌入式系统及小型�
 - 库存出库可选关联项目和 BOM 版本；流水增加项目/BOM/收货关联与过滤；冲销复制关联并拒绝采购收货流水。
 - 物料定向替代关系与备注（不自动计入库存）；附件按实际字节识别图片/PDF 安全预览；采购历史、在途、待收和项目引用可在物料/仪表盘查看。
 - BOM、缺料、采购需求、采购订单 CSV/XLSX 导出（公式注入保护）；新增 `bom.write`/`purchase.write` 权限并保持 Operator/Viewer 对 BOM/采购只读。
-- 新增项目/BOM、采购需求/订单、收货、缺料分析和导入工作流页面与响应式交互；Docker/Compose 标签更新为 `partstow:0.2.0-dev`。
+- 新增项目/BOM、采购需求/订单、收货、缺料分析和导入工作流页面与响应式交互。
 
-### 尚未纳入当前开发树
+## V1.0.0 新增能力（开发树）
 
-- 外部物料 API、API Token（V1.0.0）。
+- 独立外部物料 Provider 适配层：统一 `search()/detail()/normalize()`、候选数据模型、字段/单位保守标准化、错误分类、超时、有限重试、限流和短期缓存。
+- DigiKey 官方 Product Search API v4 适配器（OAuth2 client credentials）；凭据只从服务端环境变量或受保护密钥文件读取，不写入数据库、日志或镜像。
+- 外部候选查询、详情、参数映射、与本地物料并排字段/参数对比、逐字段人工确认、空值不覆盖、关键字段确认、重复物料提示、revision 并发冲突与外部来源追溯（`external_data_records`、审计）；不保存价格/币种/成本，不自动创建或覆盖参数模板。
+- 外部 API 未配置/禁用/认证失败/超时/DNS/429/5xx/响应异常/空结果时的降级：错误信息脱敏，本地建档、编辑、库存、BOM、采购、导入导出保持可用。
+- API Token（`pst_` 前缀、256 位随机、SHA-256 摘要、仅创建时显示一次）、Scope（`materials:*`、`inventory:*`、`projects:*`、`purchase:*`、`attachments:*`、`data:*`）、创建/撤销/过期、用户禁用/降权即时生效；Token 权限始终是所属用户 RBAC ∩ Scope，不能访问系统管理、用户、审计和令牌管理接口；Bearer 认证与 CSRF 规则分离。
+- 前端新增：新建物料页外部候选查询/字段与参数映射；物料详情外部更新对比确认与来源记录；系统管理“外部 API”配置/连接测试；独立“API 令牌”页与系统管理令牌页；响应式适配。
+- 安全加固：全局 CSP/安全响应头、请求体大小限制、XLSX 归档条目/解压大小/路径检查、导入列数限制、SQLite/PostgreSQL 查询索引优化、OpenAPI 认证/错误/CSRF 说明完善。
+- 运维与质量：`b1e4f7a9c2d3` 迁移（API Token、外部来源、查询索引）、v0.2.0 非空库双库升级测试、性能基准脚本与真实结果、SQLite 备份恢复演练脚本与结果、依赖审计、Docker Compose 配置校验、CI 增强（依赖/镜像扫描、容器健康检查、Compose 校验）。
+
+### 尚未纳入当前开发树或未完成验证
+
 - 库存预留、通知、国际化、主题、第三方深度集成（P3，待确认）。
 - 采购价格、金额、币种、成本；条码、二维码、扫码、标签打印；ERP/MRP/生产工单；原生移动 App。
 - 独立采购收货冲销/更正流程（通用库存冲销明确拒绝采购收货关联流水）。
+- 真实供应商 API 凭据联网验收、Docker 镜像构建/容器启动、真实 Authelia 回归、独立安全审计与镜像扫描未在本开发环境完成；详见 [验收报告](docs/acceptance-v1.0.0.md)。
 
 ## 技术架构
 
@@ -101,6 +112,10 @@ cd backend
 .venv/bin/pytest -q --db=postgres
 npm run build --prefix ../frontend
 npm test --prefix ../frontend
+
+# 可选：性能基准、备份恢复演练与依赖审计（详见开发/验收文档）
+.venv/bin/python scripts/qa_perf.py --output ../docs/qa/performance-v1.0.0.json
+.venv/bin/python scripts/qa_backup_restore.py --output ../docs/qa/backup-restore-v1.0.0.json
 ```
 
 PostgreSQL 测试会自动启动测试依赖 `pgserver` 中的嵌入式 PostgreSQL 16.2。Docker 镜像本次未在当前环境构建（Docker socket 无权限）；构建命令与限制见 [deployment.md](docs/deployment.md)。
@@ -126,17 +141,20 @@ docker compose -f compose.postgres.yaml build
 docker compose -f compose.postgres.yaml up -d
 ```
 
-当前没有已发布镜像；`compose.yaml` 中的 `image` 是本地开发标签。仓库已配置 GitHub Release→GHCR 发布 workflow（需先在 GitHub Release 页面创建 `v*` Release），以及 Gitea→GitHub 镜像和 GitHub Pages 文档 workflow；设置方法与尚未执行的验证项见 [开发指南](docs/development.md) 和 [部署方案](docs/deployment.md)。完整配置、反代、升级、备份恢复与未验证项见 [部署方案](docs/deployment.md)、[配置参考](docs/configuration.md) 和 [备份恢复](docs/backup.md)。
+当前没有已发布镜像；`compose.yaml` 中的 `image` 是本地 1.0.0 标签。仓库已配置 GitHub Release→GHCR 发布 workflow（需先在 GitHub Release 页面创建 `v*` Release），以及 Gitea→GitHub 镜像和 GitHub Pages 文档 workflow；设置方法与尚未执行的验证项见 [开发指南](docs/development.md) 和 [部署方案](docs/deployment.md)。完整配置、反代、升级、备份恢复与未验证项见 [部署方案](docs/deployment.md)、[配置参考](docs/configuration.md) 和 [备份恢复](docs/backup.md)。
 
 ## 文档索引
 
 - [文档总览](docs/index.md)
-- [V0.2.0 实现状态与验证记录](docs/implementation-status.md)（当前开发树）
+- [V1.0.0 实现状态与验证记录](docs/implementation-status.md)（当前开发树）
+- [V1.0.0 验收报告](docs/acceptance-v1.0.0.md)
+- [V0.2.0 实现状态（历史归档）](docs/implementation-status-v0.2.0.md)
 - [V0.1.0 实现状态（历史归档）](docs/implementation-status-v0.1.0.md)
 - [产品需求（PRD）](docs/PRD.md)
 - [功能清单](docs/FEATURES.md)
 - [版本路线图](docs/ROADMAP.md)
-- [系统架构](docs/ARCHITECTURE.md) 与 [ADR-0001](docs/decisions/ADR-0001.md)、[ADR-0002](docs/decisions/ADR-0002-v0.1.0-implementation.md)、[ADR-0003](docs/decisions/ADR-0003-v0.2.0-workflow.md)
+- [系统架构](docs/ARCHITECTURE.md) 与 [ADR-0001](docs/decisions/ADR-0001.md)、[ADR-0002](docs/decisions/ADR-0002-v0.1.0-implementation.md)、[ADR-0003](docs/decisions/ADR-0003-v0.2.0-workflow.md)、[ADR-0004](docs/decisions/ADR-0004-external-material-providers.md)、[ADR-0005](docs/decisions/ADR-0005-api-tokens-and-scopes.md)
+- [外部物料 API 配置](docs/configuration.md) 与 [API Token 与 Scope](docs/api.md)
 - [REST API](docs/api.md)
 - [认证与安全](docs/security.md)
 - [开发指南](docs/development.md)

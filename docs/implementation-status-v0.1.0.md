@@ -1,6 +1,6 @@
 # PartStow V0.1.0 实现状态（历史归档）
 
-> 更新：2026-12-18。本文件归档 V0.1.0 Foundation 阶段的实现与验证记录，不再代表当前开发树。当前 V0.2.0 Workflow 状态见 [V0.2.0 实现状态](implementation-status.md)。V0.1.0 版本仍不得仅凭本记录宣称已正式发布。
+> 更新：2026-12-18。本文件归档 V0.1.0 Foundation 阶段的实现与验证记录，不再代表当前开发树。当前 V1.0.0 Stable 状态见 [V1.0.0 实现状态](implementation-status.md)；V0.2.0 记录见 [V0.2.0 历史状态](implementation-status-v0.2.0.md)。V0.1.0 版本仍不得仅凭本记录宣称已正式发布。
 
 ## 1. 验证基线
 

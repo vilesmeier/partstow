@@ -1,10 +1,11 @@
 # PartStow — REST API
 
-> 状态：V0.2.0 Workflow 已在开发树实现，尚未提交、创建 tag 或正式发布。运行时 OpenAPI 位于 `GET /api/openapi.json`，Swagger UI 位于 `GET /api/docs`。本文记录当前开发树已交付资源；外部物料 API、API Token、库存预留、通知等后续版本接口不在本版本中。
+> 状态：V1.0.0 Stable 已在开发树实现，尚未提交、创建 tag 或正式发布。运行时 OpenAPI 位于 `GET /api/openapi.json`，Swagger UI 位于 `GET /api/docs`。本文记录当前开发树已交付资源；真实供应商 API 凭据验收待维护者提供授权。库存预留、通知、多语言等 P3 接口不在本版本中。
 
 ## 1. 通用约定
 
-- 所有接口以 `/api/v1` 为前缀，除 `/health/*`、`/meta`、认证入口和 `/auth/oidc/callback` 外均要求登录会话。
+- 所有接口以 `/api/v1` 为前缀，除 `/health/*`、`/meta`、认证入口和 `/auth/oidc/callback` 外均要求认证。
+- 支持两种认证：浏览器会话 Cookie（`partstow_session`）和 API Token（`Authorization: Bearer <token>`）。使用 Cookie 的 `POST`/`PATCH`/`PUT`/`DELETE` 请求必须携带 `X-CSRF-Token`；Bearer Token 请求不需要 CSRF，但始终必须满足 Token Scope 与所属用户当前 RBAC 权限。Token 不得放在 URL 查询参数中。
 - 会话 Cookie：`partstow_session`，HTTP-only，默认 `SameSite=Lax`；当 `PARTSTOW_BASE_URL` 为 HTTPS 时带 `Secure`。
 - 本地登录或 `/auth/oidc/callback` 成功后浏览器获得会话；`GET /auth/me` 返回当前用户、权限和 CSRF token。
 - 所有 `POST`、`PATCH`、`PUT`、`DELETE` 请求必须带 `X-CSRF-Token` 头（本地登录和 OIDC 入口/回调除外）；值来自登录响应或 `/auth/me`。缺失/错误返回 `403 csrf_failed`。
@@ -24,7 +25,8 @@
 - 时间使用 UTC ISO 8601；API 返回的时间带 UTC 标识。数据库不存储本地时间。
 - 数量/数值参数使用十进制字符串，单位单独返回；例如 `"quantity": "1.250"`、`"base_unit": "m"`。不接收二进制浮点形式。
 - 物料编辑必须提交当前 `revision`；库存写入与采购收货支持 `Idempotency-Key` 头。同键同请求重放原结果，同键不同请求返回 `409 idempotency_conflict`。幂等记录与业务事务同提交。
-- 状态冲突、版本冲突、重复唯一键等返回 `409`；输入校验失败返回 `422`；未登录 `401`；无权限 `403`；不存在 `404`；上传过大 `413`；登录失败过多次 `429`。
+- 状态冲突、版本冲突、重复唯一键等返回 `409`；输入校验失败返回 `422`；未登录/无效 Token `401`；无权限/Scope 不足/CSRF 失败 `403`；不存在 `404`；上传/请求体过大 `413`；登录失败过多次或 Provider 限流 `429`。
+- Token 相关错误码：`invalid_token`（401，令牌不存在/过期/撤销/所属用户禁用）、`token_scope_not_allowed`（403，令牌不允许访问该接口）、`insufficient_scope`（403，令牌缺少所需 Scope）。
 - 权限：所有读取接口（包括搜索、缺料分析、合并预览、导出和附件下载/预览）要求已登录。项目/BOM 写接口与 BOM 导入需要 `bom.write`；采购需求/订单/收货写接口及缺料转采购需求需要 `purchase.write`；库存写入、项目领用仍需要 `inventory.write`。Admin/Editor 拥有 `bom.write` 与 `purchase.write`；Operator/Viewer 对 BOM/采购只读。
 - 采购不保存价格、金额、币种或成本字段。所有数量使用十进制字符串，单位另行返回，禁止二进制浮点。
 
@@ -34,7 +36,7 @@
 |---|---|
 | `GET /health/live` | 进程存活，不访问数据库 |
 | `GET /health/ready` | 检查数据库连接与数据目录可写；不就绪返回 503 |
-| `GET /meta` | 应用版本、时区、OIDC 是否启用、角色、单位族、导入/上传限制；不需要登录 |
+| `GET /meta` | 应用版本、时区、OIDC 是否启用、角色、单位族、导入/上传限制、可用 API Scope；不需要登录 |
 
 ## 3. 认证、账户与安全
 
@@ -48,6 +50,9 @@
 | `POST /auth/password` | 当前用户修改本地密码；保留当前会话、撤销其他会话 |
 | `GET /users`、`POST /users`、`PATCH /users/{id}` | Admin 管理本地/OIDC 用户；创建本地用户需密码与角色；不会删除历史账号 |
 | `GET /audit-logs` | Admin 查询审计日志，支持 `action/actor_id/target_type/target_id/result/date_from/date_to` 过滤 |
+| `GET /api-tokens` | 列出当前用户的 Token 元数据（不含原始令牌/摘要）；Admin 可用 `?all=true` 或 `user_id=` 查看其他用户；仅 Cookie 会话可调用 |
+| `POST /api-tokens` | 创建 Token：`{name, scopes, expires_in_days?, user_id?}`；需当前用户权限可授予这些 Scope；响应只此一次返回 `token`；写审计 `api_token.create` |
+| `POST /api-tokens/{id}/revoke` | 撤销 Token，立即失效；幂等；写审计 `api_token.revoke` |
 
 角色为 `Admin`、`Editor`、`Operator`、`Viewer`；OIDC 角色由 `oidc_group_role_mappings` 决定。OIDC 用户角色不允许通过用户接口绕过 group 映射改写。禁用账号不能登录或继续使用会话。
 
@@ -248,11 +253,116 @@ BOM 接口：
 
 采购需求与订单接口不包含价格、金额、币种或成本字段，也不提供条码、扫码或标签打印。合并订单覆盖的请求分配按剩余请求数量比例分摊，且不超过各请求剩余量。
 
-## 12. 尚未实现（后续版本）
+## 12. API Token 与 Scope
 
-- 外部物料 API Provider、API Token、API scope（V1.0.0）。
+Token 管理接口需要 Cookie 会话（令牌本身不能调用 `/api-tokens`、`/settings`、`/users`、`/audit-logs` 或 Provider 配置/测试接口）。原始令牌只在创建响应中出现一次，数据库只保存 SHA-256 摘要和前缀。
+
+| Scope | 含义 | 额外 RBAC 前提 |
+|---|---|---|
+| `materials:read` | 读取物料、分类/参数模板、制造商/供应商/标签、外部候选查询/对比 | 无（需已登录用户） |
+| `materials:write` | 创建/修改物料、分类、参数模板、制造商/供应商、外部候选应用/建档 | `material.edit` |
+| `inventory:read` | 读取库位、批次、结存、流水、仪表盘 | 无 |
+| `inventory:write` | 入库、出库、移库、盘点、冲销、库位/批次维护、仪表盘 | `inventory.write` |
+| `projects:read` | 读取项目、BOM、缺料分析 | 无 |
+| `projects:write` | 项目/BOM/版本/行维护与发布 | `bom.write` |
+| `purchase:read` | 读取采购需求、订单、收货与在途 | 无 |
+| `purchase:write` | 采购需求、订单、确认/取消/关闭/调整、收货 | `purchase.write` |
+| `attachments:read` | 附件列表、下载、预览 | 无 |
+| `attachments:write` | 上传附件、创建外链、删除关联 | `material.edit` |
+| `data:import` | 预览/提交导入任务 | 按导入类型由服务端校验 `material.edit`/`inventory.write`/`bom.write` |
+| `data:export` | 导出物料、库存、流水、BOM、缺料、采购（另需被导出资源的读取 Scope） | 无 |
+
+实际访问同时满足：Token 有效、未撤销、未过期、所属用户为 active、用户当前 RBAC 允许、Token Scope 允许。导出接口需要 `data:export` **加上**对应资源的读取 Scope（`exports/parts` → `materials:read`，`exports/stock`/`movements` → `inventory:read`，`exports/bom`/`shortage` → `projects:read`，`exports/purchase-*` → `purchase:read`）；仪表盘聚合四个领域，需要同时具备四个读取 Scope。用户降权、禁用或角色变化在下一次请求立即生效。`system.admin` 不可授予任何 Token。每用户最多 100 个未撤销 Token。Token 的 `last_used_at` 最多每 60 秒更新一次。
+
+## 13. 外部物料 Provider（API-01～04）
+
+外部 Provider 是可选增强；不可用时所有本地接口保持可用。凭据只从服务端环境变量/密钥文件读取；API 只返回配置状态和脱敏后的最近错误。所有候选查询需要 `materials:read`，应用/建档需要 `materials:write`（并由 RBAC 检查 `material.edit`）。Provider 配置/连接测试仅 Admin。
+
+| 方法/路径 | 说明 |
+|---|---|
+| `GET /external/providers` | Provider 列表：`key/name/configured/enabled/available/credential_source/required_configuration`（仅变量名）、超时、限流、缓存 TTL、能力、最近成功/错误（错误码与脱敏消息） |
+| `PATCH /external/providers/{provider}` | Admin：`{enabled?, timeout_seconds?, rate_limit_per_minute?, cache_ttl_seconds?}`；未配置凭据时禁止启用；写审计 `external_provider.update` |
+| `POST /external/providers/{provider}/test` | Admin 连接测试（真实调用 Provider）；返回 `{ok,code,message,latency_ms,checked_at,candidates_found}`；写审计 `external_provider.test` |
+| `GET /external/search` | 查询参数 `provider` 必填，`mpn`/`sku`/`keyword` 至少一个，可选 `manufacturer`、`page`、`page_size`（上限由配置，默认 50）。返回 `{provider,page,page_size,total,items,queried_at,cached}`；每个候选含 `snapshot_id` |
+| `GET /external/{provider}/items/{external_id}` | 按外部物料 ID 查询详情，返回候选及新的 `snapshot_id` |
+| `POST /external/map` | `{snapshot_id, category_id}`：把候选技术参数映射到该分类及上级分类已有参数模板；不匹配/单位冲突/精度不足等返回状态与原因 |
+| `POST /external/compare` | `{part_id, snapshot_id}`：并排字段差异与参数映射；返回当前 `revision`、本地/外部值、`different`、`selectable`、需明确确认的关键字段、参数映射状态、重复候选与建议本地制造商 ID |
+| `POST /external/apply` | `{part_id, snapshot_id, revision, fields: [...], parameter_indexes: [...], manufacturer_id?}`：只应用明确选择的字段/参数；行为见下 |
+| `POST /external/parts` | `{snapshot_id, part: <PartCreate>, applied_fields: [...]}`：经现有物料创建校验与查重流程建档，并在同一事务记录来源；不自动创建分类或参数模板 |
+
+统一候选字段：Provider、外部 ID、MPN、名称、制造商、描述、封装、分类候选、技术参数（原始值、标准化数值、单位）、Datasheet URL、产品页 URL、图片 URL、供应商 SKU、来源、查询时间；缺失字段为 `null`，不生成虚假值。不读取/不返回价格、币种、成本或供应商库存字段。参数数值仅在十进制数字与单位明确时标准化；`mOhm`/`MOhm`、`H`/`h` 等歧义保留原文，单位不匹配时不可应用；不自动创建/覆盖参数模板。
+
+应用规则：
+
+- 服务端重新计算差异和参数映射；默认不覆盖任何已存在字段，空外部值不能覆盖非空本地字段（`external_field_empty`）。
+- 仅允许修改名称、制造商、MPN、封装、描述和已映射参数；不修改分类、单位、精度、库存、批次、流水、BOM/采购记录。
+- `revision` 不匹配返回 `409 part_revision_conflict`，不修改数据。
+- 参数单位不兼容/未映射/精度不足返回 `422 external_parameter_not_applicable` 或 `external_parameter_not_mapped`；没有任何选择返回 `422 external_nothing_selected`；未解析制造商返回 `422 manufacturer_required`（可先创建或提供 `manufacturer_id`）。
+- 成功应用写审计 `external_data.update` / `external_data.create`，并写 `external_data_records`（Provider、外部 ID、来源 URL、查询时间、应用时间、操作者、动作、应用字段）；只保存元数据，不保存供应商原始载荷。物料详情的 `external_sources` 返回最近 20 条。
+- Datasheet/图片/产品页不会自动下载或抓取；前端可经人工确认用 `POST /parts/{id}/attachments` 保存为既有外部链接附件。
+- Provider 故障错误码：`provider_not_configured`、`provider_disabled`（503）、`provider_auth_failed`（502）、`provider_rate_limited`（429，带 `Retry-After`）、`provider_timeout`（504）、`provider_unreachable`（502，含 DNS/连接）、`provider_upstream_error`（502）、`provider_invalid_response`（502）、`provider_not_found`（404）。错误体只含 Provider 与安全错误类型，不含凭据或上游原始响应。快照过期返回 `404 external_snapshot_expired`。HTTP 请求在数据库事务外执行；响应缓存和本机限流为单进程内存实现。
+
+首个适配器为 DigiKey Product Search API v4（OAuth2 client credentials，`PARTSTOW_DIGIKEY_CLIENT_ID` + `PARTSTOW_DIGIKEY_CLIENT_SECRET`/`_FILE`）。真实凭据联网验证尚未完成，详见 [ADR-0004](decisions/ADR-0004-external-material-providers.md) 与 [V1.0.0 验收报告](acceptance-v1.0.0.md)。
+
+## 14. 完整调用示例（均为已实现接口）
+
+```bash
+export PARTSTOW_URL="https://parts.example.com"
+
+# 1) 浏览器会话登录（示例）；后续 JSON 请求需要 X-CSRF-Token
+curl -sS -c cookies.txt -X POST "$PARTSTOW_URL/api/v1/auth/local/login" \
+  -H 'Content-Type: application/json' \
+  -d '{"username":"admin","password":"<PASSWORD>"}'
+
+# 2) 创建 API Token（使用登录响应中的 csrf_token；原始令牌只返回一次）
+curl -sS -b cookies.txt -X POST "$PARTSTOW_URL/api/v1/api-tokens" \
+  -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF_TOKEN" \
+  -d '{"name":"ci-export","scopes":["materials:read","inventory:read","data:export"],"expires_in_days":90}'
+
+export PARTSTOW_TOKEN="pst_..."
+# 3) 物料查询/筛选/分页（Bearer Token）
+curl -sS "$PARTSTOW_URL/api/v1/parts?q=10k&manufacturer_id=<UUID>&page=1&page_size=20" \
+  -H "Authorization: Bearer $PARTSTOW_TOKEN"
+
+# 4) 手工物料建档（需要 materials:write）
+curl -sS -X POST "$PARTSTOW_URL/api/v1/parts" \
+  -H "Authorization: Bearer $PARTSTOW_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"name":"C3M0032120K","category_id":"<CATEGORY_UUID>","manufacturer_id":"<MANUFACTURER_UUID>","mpn":"C3M0032120K","package":"TO-247-4","base_unit":"pcs","quantity_scale":0,"parameters":[{"definition_id":"<PARAM_DEF_UUID>","value":"1200","unit":"V"}]}'
+
+# 5) 库存查询（需要 inventory:read）
+curl -sS "$PARTSTOW_URL/api/v1/stock?part_id=<PART_UUID>&page=1&page_size=20" \
+  -H "Authorization: Bearer $PARTSTOW_TOKEN"
+
+# 6) 项目、BOM 与缺料分析（需要 projects:read）
+curl -sS "$PARTSTOW_URL/api/v1/projects?page=1&page_size=20" \
+  -H "Authorization: Bearer $PARTSTOW_TOKEN"
+curl -sS "$PARTSTOW_URL/api/v1/boms/<BOM_UUID>" \
+  -H "Authorization: Bearer $PARTSTOW_TOKEN"
+curl -sS "$PARTSTOW_URL/api/v1/bom-versions/<VERSION_UUID>/shortage?planned_quantity=5" \
+  -H "Authorization: Bearer $PARTSTOW_TOKEN"
+
+# 7) 采购订单查询（需要 purchase:read）
+curl -sS "$PARTSTOW_URL/api/v1/purchase-orders?state=ordered&page=1&page_size=20" \
+  -H "Authorization: Bearer $PARTSTOW_TOKEN"
+
+# 8) 导出物料 CSV / Excel（需要 data:export）
+curl -sS "$PARTSTOW_URL/api/v1/exports/parts?format=csv" \
+  -H "Authorization: Bearer $PARTSTOW_TOKEN" -o parts.csv
+curl -sS "$PARTSTOW_URL/api/v1/exports/parts?format=xlsx" \
+  -H "Authorization: Bearer $PARTSTOW_TOKEN" -o parts.xlsx
+
+# 9) 外部候选查询（Provider 需已配置并启用；需要 materials:read）
+curl -sS "$PARTSTOW_URL/api/v1/external/search?provider=digikey&mpn=RC0603FR-0710KL" \
+  -H "Authorization: Bearer $PARTSTOW_TOKEN"
+```
+
+库存写入、采购收货等接口的完整字段与幂等头见第 6、11 节；Swagger UI `GET /api/docs` 与 OpenAPI `GET /api/openapi.json` 提供全部请求/响应 Schema、Bearer/会话安全声明、错误信封和权限说明。
+
+## 15. 尚未实现或未验证（后续版本/外部环境）
+
+- 真实供应商 API 凭据联网验收（适配器与契约测试已完成；API-02 不得仅凭 Mock 标记验收通过）。
 - 库存预留、低库存通知、国际化、主题（P3，待确认）。
 - 采购收货的独立冲销/更正流程（当前通用冲销接口明确拒绝收货关联流水）。
-- Docker/反向代理组合与生产恢复演练仍待目标环境验证；已有 Docker 配置不代表已验证容器构建。
+- Docker 镜像构建/启动、反向代理组合与真实供应商/生产环境恢复演练仍待目标环境验证；本开发环境 Docker 守护进程不可用。
 
 采购不记录价格、金额、币种或成本；本 API 也不提供条码/二维码/标签打印。

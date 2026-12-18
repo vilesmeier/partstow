@@ -11,6 +11,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app import __version__
 from app.api.errors import register_exception_handlers
+from app.api.openapi import API_DESCRIPTION, API_TAGS, install_openapi
 from app.api.router import api_router
 from app.core.config import Settings, get_settings
 from app.core.db import Database
@@ -22,6 +23,8 @@ from app.core.middleware import (
 )
 from app.modules.auth.oidc import OidcService
 from app.modules.auth.service import AuthService
+from app.modules.auth.token_service import ApiTokenService
+from app.modules.external.service import ExternalService
 
 logger = logging.getLogger("partstow.app")
 
@@ -31,7 +34,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     configure_logging(settings.log_level)
     database = Database(settings)
     auth_service = AuthService(database, settings)
+    token_service = ApiTokenService(database)
     oidc_service = OidcService(database, settings, auth_service)
+    external_service = ExternalService(database, settings)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -47,7 +52,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(
         title="PartStow API",
         version=__version__,
-        description="PartStow parts inventory API",
+        description=API_DESCRIPTION,
+        openapi_tags=API_TAGS,
         docs_url="/api/docs",
         redoc_url=None,
         openapi_url="/api/openapi.json",
@@ -56,7 +62,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = settings
     app.state.database = database
     app.state.auth_service = auth_service
+    app.state.token_service = token_service
     app.state.oidc_service = oidc_service
+    app.state.external_service = external_service
 
     register_exception_handlers(app)
     app.add_middleware(SecurityHeadersMiddleware)
@@ -70,6 +78,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             trusted_hosts=list(settings.trusted_proxies_list),
         )
     app.include_router(api_router)
+    install_openapi(app)
 
     _configure_frontend(app, settings)
     return app

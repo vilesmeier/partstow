@@ -61,6 +61,8 @@ def verify_migrated_database(database_url: str) -> None:
             "purchase_allocations",
             "receipts",
             "receipt_items",
+            "api_tokens",
+            "external_data_records",
         } <= tables
         with engine.connect() as connection:
             roles = {row[0] for row in connection.execute(text("SELECT name FROM roles")).all()}
@@ -72,7 +74,7 @@ def verify_migrated_database(database_url: str) -> None:
             version = connection.execute(
                 text("SELECT version_num FROM alembic_version")
             ).scalar_one()
-            assert version == "f93d81d608cb"
+            assert version == "b1e4f7a9c2d3"
     finally:
         engine.dispose()
 

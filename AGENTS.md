@@ -34,7 +34,7 @@ PartStow 是独立开发的轻量级自托管硬件物料、库存、BOM 和采�
 6. 更新相关文档、功能状态和 CHANGELOG；不要提前宣告已发布。
 7. 总结改动、验证结果、风险及剩余事项。
 
-当前阶段是 V0.2.0 Workflow（P1）。不得在其未通过验收前一次性实现 P2/P3 功能；没有维护者明确授权时，不得创建 v0.2.0 正式 tag、发布镜像或宣称已发布。
+当前阶段是 V1.0.0 Stable（P2）：维护者已授权提交、推送并创建/推送 tag `v1.0.0`；未发布 Docker 镜像或 Release 产物。P3 功能未经确认不得纳入。真实供应商 API 凭据、Docker 实机验证、镜像扫描和安全审计未完成前不得把对应功能标记为验收通过，也不得宣称正式发布镜像或 Release；功能状态以 [docs/FEATURES.md](docs/FEATURES.md)、[docs/implementation-status.md](docs/implementation-status.md)、[docs/acceptance-v1.0.0.md](docs/acceptance-v1.0.0.md) 与 [RELEASE_NOTES_v1.0.0.md](RELEASE_NOTES_v1.0.0.md) 为准。
 
 ## 代码和数据规则
 
@@ -47,6 +47,8 @@ PartStow 是独立开发的轻量级自托管硬件物料、库存、BOM 和采�
 - 不能通过 HTTP API 直接通用修改库存结存及历史流水。
 - 使用明确类型、稳定 UUID、受控排序和分页；API 返回统一的错误体与 request_id。
 - 敏感配置、实际数据库、附件、Token、密码不得提交到仓库。
+- 外部供应商 API 凭据只从服务端环境变量/受保护文件读取；不得写入数据库明文、API 响应、日志、前端或镜像；外部候选应用必须经过人工确认并记录来源，不得保存价格/币种/成本，不得自动创建/覆盖参数模板。
+- API Token 只保存摘要；Token 权限必须是所属用户当前 RBAC ∩ Scope；Token 不得访问系统管理/用户/审计/令牌管理/Provider 配置接口，也不得放入 URL。
 - 避免前端业务规则重复分叉；统一组件及服务调用，服务端是最终权限与业务校验来源。
 - 新依赖应说明用途、安全、维护状态和锁定版本；所有新增配置项同步更新配置文档。
 

@@ -121,6 +121,7 @@ class StockMovement(Base, UUIDPrimaryKeyMixin):
             name="uq_stock_movements_import_row",
         ),
         Index("ix_stock_movements_stock_item_occurred", "stock_item_id", "occurred_at"),
+        Index("ix_stock_movements_occurred_at", "occurred_at"),
         Index("ix_stock_movements_group_id", "group_id"),
         Index("ix_stock_movements_actor_id", "actor_id"),
         Index("ix_stock_movements_reversal_of_id", "reversal_of_id"),

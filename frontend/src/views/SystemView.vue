@@ -23,11 +23,13 @@ import type {
 import ErrorAlert from '@/components/ErrorAlert.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import StatusTag from '@/components/StatusTag.vue'
+import ApiTokensPanel from '@/components/system/ApiTokensPanel.vue'
+import ExternalProviderSettings from '@/components/system/ExternalProviderSettings.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useMetaStore } from '@/stores/meta'
 import { formatDateTime, formatFileSize, roleLabel } from '@/utils/format'
 
-type SystemTab = 'status' | 'settings' | 'users' | 'audit'
+type SystemTab = 'status' | 'settings' | 'users' | 'audit' | 'external' | 'tokens'
 
 const auth = useAuthStore()
 const meta = useMetaStore()
@@ -398,7 +400,7 @@ onMounted(() => {
   <div>
     <PageHeader
       title="系统管理"
-      subtitle="查看系统状态与配置摘要、维护时区与 OIDC 组角色映射、管理本地用户与审计日志。"
+      subtitle="查看系统状态与配置摘要、维护时区与 OIDC 组角色映射、管理本地用户、审计日志、外部物料 API 与 API 令牌。"
     >
       <template #extra>
         <NButton :loading="statusLoading" @click="loadStatus">刷新状态</NButton>
@@ -750,6 +752,14 @@ onMounted(() => {
               @update:page-size="onAuditPageSizeChange"
             />
           </div>
+        </NTabPane>
+
+        <NTabPane name="external" tab="外部 API">
+          <ExternalProviderSettings />
+        </NTabPane>
+
+        <NTabPane name="tokens" tab="API 令牌">
+          <ApiTokensPanel admin-mode />
         </NTabPane>
       </NTabs>
     </div>

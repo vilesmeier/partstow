@@ -14,6 +14,9 @@ const baseURL = process.env.PLAYWRIGHT_BASE_URL ?? 'http://127.0.0.1:5173'
 export default defineConfig({
   testDir: './e2e',
   fullyParallel: false,
+  // The E2E specs share one real backend/database; run serially like the
+  // verified local/CI workflow.
+  workers: 1,
   forbidOnly: Boolean(process.env.CI),
   retries: 0,
   timeout: 30_000,

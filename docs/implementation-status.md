@@ -1,79 +1,64 @@
-# PartStow V0.2.0 实现状态
+# PartStow V1.0.0 实现状态
 
-> 更新：2026-12-18。本文件记录当前开发树的 V0.2.0 Workflow 实现与验证。开发树尚未提交、未推送、未创建 v0.2.0 tag、未发布镜像。状态分为：已完成（有自动化验证）、实现待环境验证、部分验证、未实现。V0.1.0 的验收记录归档在 [历史状态](implementation-status-v0.1.0.md)。
+> 更新：2026-12-18。本文件记录 V1.0.0 Stable 的实现与验证。**已按维护者授权提交、推送并创建/推送 tag `v1.0.0`；未发布 Docker 镜像或 Release 产物。** 状态分为：已验证（有自动化/实机证据）、部分验证、已实现待外部环境验证、未验证、未实现。完整验收矩阵、命令和未执行项见 [V1.0.0 验收报告](acceptance-v1.0.0.md) 与仓库根目录 `RELEASE_NOTES_v1.0.0.md`；功能 ID 验收状态见 [FEATURES](FEATURES.md) 第 6 节。V0.2.0 记录归档于 [历史状态](implementation-status-v0.2.0.md)。
 
-## 1. 验证基线
+## 1. 验证基线（2026-12-18 实际执行）
 
-- 后端静态检查：`ruff check app tests`、`ruff format --check app tests` 通过。
-- 后端测试：SQLite 收集 109 个测试，`106 passed, 3 skipped`；嵌入式 PostgreSQL 16.2 收集 109 个测试，`108 passed, 1 skipped`。跳过项为另一数据库专用的迁移/备份测试，以及 SQLite 矩阵中的 PostgreSQL 专用迁移测试。
-- 新增覆盖：项目/BOM、版本快照、BOM 导入、缺料、采购需求/合并、订单/分批收货、项目领用、并发收货、收货幂等冲突、迁移、备份、附件预览、导出、仪表盘/物料详情和采购权限。V0.1.0 原有认证/OIDC 测试 IdP、RBAC、物料、库存、导入导出和备份测试全部保留。
-- 迁移：SQLite 空库升级/回退/再升级；PostgreSQL 空库升级；V0.1.0 schema `372e7769954c` 带非空用户/角色/分类/物料/批次/结存/流水/附件/导入任务数据升级到 V0.2.0 head `f93d81d608cb`，SQLite 与 PostgreSQL 均通过。
-- 备份恢复：SQLite/PostgreSQL 往返恢复测试已扩展为同时核对 V0.2.0 项目、BOM 版本/行、采购需求和订单数据；附件文件与结存仍可恢复。
-- 前端构建：`npm run build`（`vue-tsc --noEmit` + Vite）通过。
-- 前端单元测试：6 个测试文件、52 个测试通过。
-- 浏览器 E2E：最终复跑 6 passed；使用真实 SQLite 后端/生产构建前端（FastAPI 同源提供），覆盖桌面 1920×1080 与 360×800 移动端。详见第 4 节。
-- 文档：`mkdocs build --strict` 通过；Compose 配置使用临时环境变量执行 `docker compose config -q`，`compose.yaml` 与 `compose.postgres.yaml` 均解析通过。
-- 未执行：Docker 镜像构建与 Compose 启动、与真实 OpenResty/Nginx/1Panel 的反向代理组合、生产主机恢复演练、v0.2.0 独立安全审计/渗透测试、正式性能压测、镜像扫描。当前环境尝试 `docker build` 时 `/var/run/docker.sock` 返回 `permission denied`，故不能将容器构建标记为通过。
+| 检查 | 命令 | 结果 |
+|---|---|---|
+| 后端静态检查 | `ruff check app tests scripts`、`ruff format --check app tests scripts` | 通过 |
+| SQLite 后端全量测试 | `.venv/bin/pytest -p no:warnings`（backend） | **141 passed, 4 skipped**（共 145；跳过为 PostgreSQL 专用迁移/备份测试） |
+| PostgreSQL 后端全量测试 | `.venv/bin/pytest --db=postgres -p no:warnings` | **144 passed, 1 skipped**（共 145；跳过为 SQLite 专用备份测试） |
+| 迁移 | `tests/test_migrations.py`、`test_workflow_migrations.py`、`test_v1_migrations.py` | SQLite/PostgreSQL：空库升级/回退/再升级、V0.1.0 非空数据升级、V0.2.0 非空数据升级到 `b1e4f7a9c2d3` 通过 |
+| 前端类型检查与生产构建 | `npm run build`（frontend） | 通过 |
+| 前端单元测试 | `npm test` | **7 个文件、57 tests passed**（新增 v1 endpoints 5 项） |
+| 浏览器 E2E | Playwright（真实 SQLite 后端 + 生产构建前端，`--workers=1`） | 最终全量复跑见第 4 节 |
+| 性能基准（QA-03） | `scripts/qa_perf.py` | 20,000 物料 / 100,000 流水；验收目标均达标，详见 [performance-v1.0.0.json](qa/performance-v1.0.0.json) |
+| 备份恢复演练（QA-03） | `scripts/qa_backup_restore.py`（SQLite 与 `--backend postgres`） | 真实格式 SQLite/PostgreSQL 归档创建 + 隔离恢复 + 各 19 项核对全部通过，详见 [SQLite 报告](qa/backup-restore-v1.0.0.json) 与 [PostgreSQL 报告](qa/backup-restore-postgres-v1.0.0.json) |
+| 依赖审计 | `pip-audit -r backend/requirements.lock`；`npm audit --omit=dev` | Python 运行时依赖 0 已知漏洞；前端生产依赖 0 已知漏洞；前端 devDependencies 存在 8 个无上游修复的已知问题（不进入运行镜像） |
+| 真实 Provider 验收脚本 | `scripts/qa_provider_live.py --output ../docs/qa/provider-live-v1.0.0.json` | 退出码 2、`not_configured`、`passed: false`；API-02 未验证（缺合法凭据） |
+| Compose 配置 | `docker compose -f compose.yaml config -q`、`docker compose -f compose.postgres.yaml config -q`（临时 `.env`） | 通过 |
+| Docker 构建/启动 | `docker build -t partstow:1.0.0-local .` | **未执行成功**：`permission denied ... /var/run/docker.sock`；容器启动/健康检查/镜像扫描未在本机执行 |
+| 文档构建 | `mkdocs build --strict -d /tmp/partstow-docs` | 通过 |
 
-## 2. P1 功能状态
+## 2. V1.0.0 P2 功能状态
 
 | ID | 状态 | 实现与证据 |
 |---|---|---|
-| MAT-06 | 已完成 | 定向替代关系、备注、自关联/重复保护；不影响原物料库存；BOM 替换只允许草稿行或新版本。覆盖见 `test_project_issue_alternatives.py`。 |
-| ATT-03 | 已完成 | 按实际字节检测 PDF/PNG/JPEG/GIF/WebP/BMP 后安全预览；伪装类型/主动内容/外链不内联；nosniff、受限 CSP、私有缓存；覆盖见 `test_attachment_preview.py`。前端预览弹窗已接入并随构建通过；主流程 E2E 未单独操作预览弹窗。 |
-| INV-09 | 已完成 | 出库可选项目及 BOM 版本，服务端校验归属/项目状态；流水关联可查；冲销复制关联；并发出库项目关联测试通过。覆盖见 `test_project_issue_alternatives.py`。 |
-| PRJ-01 | 已完成 | 项目编号、名称、描述、负责人、代码/EDA/资料链接、归档/恢复、审计。覆盖见 `test_projects_boms.py`。 |
-| PRJ-02 | 已完成 | 项目多 BOM、多版本、草稿/发布/归档、版本复制、发布快照和只读锁定。覆盖见 `test_projects_boms.py`。 |
-| PRJ-03 | 已完成 | BOM 行位号、独立精度单位、原始字段、候选和人工匹配；同版本重复位号拒绝。覆盖见 `test_projects_boms.py`。 |
-| PRJ-04 | 已完成 | BOM CSV/XLSX 导入、Altium 常见列映射、精确/歧义匹配、候选和未匹配保留、重复位号/数量/单位校验、目标草稿版本限制。覆盖见 `test_bom_import.py`。 |
-| PRJ-05 | 已完成 | 计划数量、单台聚合、可用/在途/实时/预计缺料、库存位置和 pending 行；覆盖 T-06/T-07 场景。覆盖见 `test_shortage.py`。 |
-| PRJ-06 | 已完成 | 缺料转采购需求，含实时/预计口径、确认数量、来源与原始行快照、去重和取消后重生成。覆盖见 `test_shortage.py`。 |
-| PUR-01 | 已完成 | 手工/缺料/低库存来源、待采购数量修改、确认/取消、来源记录、低库存生成和去重。覆盖见 `test_purchase.py`。 |
-| PUR-02 | 已完成 | 多项目需求合并预览，按物料重新汇总，共享可用/在途只抵扣一次，比例分配和剩余数量上限。覆盖见 `test_shortage.py`、`test_purchase.py`。 |
-| PUR-03 | 已完成 | 供应商订单、手工草稿、行项和渠道/链接、合并预览下单；不保存价格字段。覆盖见 `test_purchase.py`。 |
-| PUR-04 | 已完成 | 草稿→已下单→部分收货→已收货，取消/关闭/审计调整，状态与数量校验。覆盖见 `test_purchase.py`、`test_purchase_receipts.py`。 |
-| PUR-05 | 已完成 | 分批、多行、多批次/库位/验收结果；合格/隔离/拒收；超量、关闭后拒绝；不绕过 Inventory Service。覆盖见 `test_purchase_receipts.py`。 |
-| PUR-06 | 已完成 | 收货幂等、同键冲突、并发不超收、失败整体回滚；已提交历史不受影响。覆盖见 `test_purchase_receipts.py`。 |
-| PUR-07 | 已完成 | 采购历史、在途统计、物料详情、仪表盘和项目引用；取消/部分关闭/拒收不误计可用库存。覆盖见 `test_workflow_reporting.py`、`test_purchase_receipts.py`。 |
-| DATA-06 | 已完成 | BOM、缺料、采购需求、采购订单 CSV/XLSX 导出，筛选、版本/来源/分配和公式注入保护。覆盖见 `test_workflow_exports.py`。 |
-| UI-05 | 已完成 | 项目/BOM 路由、版本/行维护、导入、缺料和转采购需求页面；Playwright 桌面与 360px 关键流程已覆盖。 |
-| UI-06 | 已完成 | 采购需求/合并预览/订单/收货/项目领用页面；Playwright 流程与 API 复核结存、流水、在途和历史。 |
-| QA-02 | 已完成（自动化范围） | T-05～T-10、权限、迁移、备份、并发、幂等和浏览器 E2E 均有执行证据；完整发布门禁仍见第 6 节。 |
+| API-01 | 已验证 | `external` 模块：Provider 抽象/注册表、统一候选模型、参数标准化、配置/状态、缓存/快照/限流/超时/重试、错误映射；测试 `test_external_api.py`、`test_external_normalize.py` |
+| API-02 | 已实现待真实凭据验证 | DigiKey 官方 Product Search API v4 适配器、OAuth2、MPN/SKU/关键词/制造商查询与分页；用受控 HTTP 传输做契约测试。**没有合法凭据，未完成实网验收，不能标记通过** |
+| API-03 | 已验证（自动化/后端） | `/external/map`、`/compare`、`/apply`、`/parts`；逐字段/参数确认、空值不覆盖、关键字段确认、revision 冲突、来源记录 `external_data_records`、审计；物料详情 `external_sources`；UI 已实现、构建通过并覆盖回退路径 E2E；真实候选的浏览器并排对比待凭据验证 |
+| API-04 | 已验证 | 未配置/禁用/认证失败/超时/DNS/连接/429/5xx/响应异常/空结果/缺失字段；本地业务不中断；错误脱敏与日志断言见 `test_external_api.py` |
+| SYS-10 | 已验证 | `api_tokens` 模型/迁移、`ApiTokenService`、Scope 路径+权限双层强制、创建/列表/撤销/过期/禁用/降权、审计、管理与自助界面；`test_api_tokens.py`、`test_v1_security.py`、E2E |
+| UI-08 | 已实现并通过构建/回退 E2E | 外部搜索/详情/字段与参数映射/并排对比/逐字段确认/来源记录/系统外部 API 设置/Tokens 页面；`ExternalCandidateSearch.vue`、`ExternalCompareModal.vue`、`ExternalProviderSettings.vue`、`ApiTokensPanel.vue`、`ApiTokensView.vue`；真实供应商候选对比浏览器流程待凭据验证 |
+| QA-03 | 部分验证 | 性能基准已执行并记录（5 项目标全部达标）；SQLite 与 PostgreSQL 完整恢复演练通过；双库迁移/回归通过；依赖审计已执行；Docker 镜像构建/启动与镜像扫描未在本机执行（CI 已配置）；独立安全审计/渗透测试未执行 |
 
 ## 3. 关键验证记录
 
-- T-05：已发布 BOM 行编辑/删除/导入被拒绝；复制新版本并修改物料后，旧版本保留发布快照和旧参数值。
-- T-06：8 件/台 × 3 台 = 24 件，可用 20、在途 10，实时缺料 4、预计缺料 0；预计 0 未标记为实际齐套。
-- T-07：两个项目各需 8 件，共享可用 10、在途 0 时合并需求 16、缺 6；合并预览计 6、按来源分配 3+3；下单后共享在途只计一次，后续重复缺料为 0；重复来源请求 409。
-- T-08：既有 `test_purchase_receipts.py` 覆盖 100 件分 40/60 收货，订单状态由已下单→部分收货→已收货，最终新增结存 100 且流水可追溯。
-- T-09：同收货幂等键重放原结果；同键不同内容 409；库存不重复增加。
-- T-10：收货过程中模拟库存/流水写入失败，整单回滚，之前成功收货保留。
-- 合格/隔离/拒收：拒收无结存和有效收货；隔离计入实物、不计可用；超量拒绝；关闭后拒收；在途口径覆盖草稿/取消/关闭/已收货。
-- 并发：并发收货不超收；项目关联并发出库不产生负库存；两项均已在 SQLite/PostgreSQL 适用测试矩阵验证。
-- 项目领用：项目/BOM 版本归属与归档校验、项目/物料流水查询、`available_stock`/`physical_stock` 和冲销关联核对通过。
-- 权限：Viewer/Operator 对 BOM/采购写入 403；Operator 仍可执行项目领用；未授权附件预览/下载被拒绝；采购/收货权限由 `purchase.write` 控制。
-- 迁移：V0.1.0 非空 SQLite/PostgreSQL 数据升级、空库安装、V0.1.0 用户角色/分类/物料/结存/流水/附件核对通过。
-- 备份：V0.2.0 新表数据与附件在 SQLite/PostgreSQL 备份恢复后仍存在。
+- **Token 生命周期与安全**：创建仅返回一次原始令牌；数据库只有 SHA-256 摘要/前缀；列表/审计不含原值；有效 Bearer 请求成功；无 CSRF 也可用；读/写 Scope 越权拒绝；撤销/过期/用户禁用后 401；用户降权后按新 RBAC 执行；Token 不能访问管理、用户、审计、令牌管理、Provider 配置接口；Token 不能绕过附件 Scope；令牌不能放 URL。
+- **外部 Provider 与降级**：DigiKey 契约响应标准化（单位、参数、URL、SKU、缺失字段）；不返回价格/币种；精确 MPN/SKU 过滤；关键词分页与缓存；429/超时/DNS/5xx/响应格式错误有限重试与安全错误体；本机限流；未配置/禁用时本地物料、库存与搜索仍可用；凭据不出现在响应、审计或日志。
+- **人工确认与来源**：默认不勾选；空值不可覆盖；单位冲突/未映射/类型不匹配/精度超限不可应用；关键字段确认；revision 冲突不修改数据；创建/更新在同一事务写来源记录和审计；不修改现有库存、BOM、采购数据。
+- **安全加固**：安全响应头、CSP、无 CORS 通配、请求体超限 413、XLSX 不安全归档路径拒绝、导入列数/行数限制、附件 Scope 隔离；OpenAPI 包含 Bearer/Session 认证、错误信封、CSRF 头和所有新增路径。
+- **回归**：V0.1.0/V0.2.0 的物料、参数、库存并发/幂等/回滚、BOM 发布/快照、缺料、采购合并、分批收货、项目领用、导入导出、附件预览、OIDC 测试 IdP、权限、备份恢复测试在 SQLite 与 PostgreSQL 两种矩阵继续通过。
+- **迁移**：V0.2.0 非空 SQLite/PostgreSQL 数据库升级到 `b1e4f7a9c2d3` 保留用户、角色、OIDC 身份、物料、参数、库位、批次、结存、流水、项目/BOM、采购/收货、附件与设置；新增表可写入；可回退到 V0.2.0 head。
+- **性能**：20,000 物料 / 100,000 流水 / 5 并发读：普通分页 p95 136.6 ms，MPN 搜索 p95 361.8 ms，全局搜索 p95 333.2 ms，流水分页 p95 238.7 ms；500 行 CSV 导入 5.0 s；并发出库仅一个成功且无负库存，并发收货不超收。测试机为 4 vCPU / 13.6 GB 内存，并非 PRD 参考的 2 vCPU / 2–4 GB。
+- **备份恢复**：真实 `partstow backup create`/`restore` 分别在 SQLite 与 PostgreSQL（pg_dump custom + pg_restore）隔离环境执行；SQLite 归档 26,550 字节、恢复+验证约 1.74 秒，PostgreSQL 归档 24,304 字节、恢复+验证约 4.20 秒；两种数据库各 30 张表行数一致，管理员/Editor、Token、OIDC 身份、物料/参数、库存、已发布 BOM、采购/收货、附件字节、设置、外部来源均核对通过，恢复后可继续写入。
 
-## 4. 前端验证
+## 4. 前端与 E2E 验证
 
-- 新增项目、项目详情、BOM 详情、采购（需求/订单）和采购订单详情页面，以及合并预览、收货、调整、替代料、附件预览、`项目/BOM` 出库选择、导入目标版本和仪表盘扩展。
-- `npm run build` 通过；`npm test`：6 个文件、52 个测试通过。
-- Playwright `frontend/e2e/workflow.spec.ts` 使用真实后端和浏览器：通过 API 建立唯一测试物料/供应商/库位（无 mock），通过 UI 完成项目创建、BOM 导入/发布、缺料计算、转采购需求、确认并合并生成已下单订单、分两次收货（合格/部分隔离）、项目领用，并核对结存、隔离库存、在途、流水、物料采购历史以及物料/项目详情中的领用记录。
-- E2E 同时覆盖桌面和 360px 移动端；移动端测试通过抽屉导航，并在关键页面执行横向溢出检查。运行结果见下方“最终复跑”。
-- 覆盖缺口：主流程未通过浏览器逐项验证替代料面板、附件预览弹窗、低库存生成和审计调整；这些路径有后端集成测试和前端构建/单测证据，后续可继续补齐浏览器回归。
+- `npm run build`（`vue-tsc --noEmit` + Vite）通过。
+- `npm test`：7 个文件、57 个测试通过。
+- Playwright 最终全量复跑：**10 passed（真实 SQLite 后端 + 生产构建前端，桌面与 360px 移动端）**，包含原有 4 个 smoke + 2 个 Workflow（桌面/移动）+ 新增 4 个 Stable（API Token、外部 Provider 回退与手工建档、系统外部 API 设置、360px 移动端页面）。命令与环境见验收报告第 13 节；运行环境需要为 Chromium 提供系统库（本机使用 `/tmp/blibs/...` 的 LD_LIBRARY_PATH 与 `/tmp/partstow-playwright` 浏览器）。
+- 覆盖缺口：真实供应商候选的并排对比/应用浏览器流程需要真实凭据；外部应用/对比/建档由后端集成测试覆盖。
 
-**最终复跑：** 在干净 SQLite 数据库（V0.1.0→V0.2.0 迁移 head）和由 FastAPI 同源提供的生产构建上，使用 `npx playwright test --workers=1 --reporter=list` 运行：**6 passed（47.2s）**，包括 4 个登录/OIDC 错误提示/本地登录冒烟用例，以及 1920×1080 桌面和 360×800 移动端的完整 Workflow 流程。生产构建复跑中发现并修复了 `ImportsView` 在预选 BOM 导入目标时的响应式 watcher 自触发（Vite dev 下只表现为递归更新告警，生产构建会阻断导航）；修复后生产构建 E2E 通过。
+## 5. 已知限制与发布判断
 
-## 5. 覆盖缺口与已知限制
-
-- Docker/Compose 启动、反向代理和真实生产恢复仍未执行；发布前必须在目标环境验证。
-- 本次未执行 v0.2.0 的真实 Authelia 登录回归、独立安全审计、渗透测试、依赖/镜像漏洞扫描和 N-01～N-09 性能压测。v0.1.0 的 Authelia 4.39.28 验证记录仍归档，但不等同于本次部署验证。
-- 合并采购请求经预览后直接生成 `ordered` 订单；手工独立订单使用草稿。订单已下单后的数量变更必须走审计调整接口。
-- 通用库存冲销会拒绝带采购收货关联的流水；独立采购收货冲销/更正流程未实现。
-- 前端辅助交互（替代料、附件预览、低库存生成、审计调整等）未全部纳入浏览器 E2E；其 API 与构建/单测已验证。未执行的浏览器项目不能在发布记录中写成通过。
-- 依赖许可证仍待项目所有者确定；仓库没有正式 LICENSE 文件。
-
-## 6. 发布判断
-
-V0.2.0 的 P1 功能代码、迁移、自动化测试、前端构建/单测和关键浏览器流程已落地并通过当前环境可执行的验证。**开发树尚未满足全部发布门禁**：Docker 镜像构建/启动、Compose/反向代理组合、生产主机恢复演练、独立安全/依赖/镜像审计与正式性能验证仍待目标环境执行；当前不标记“开发验收完成”，也不创建 v0.2.0 tag、不推送、不发布镜像。正式发布需维护者确认这些门禁及许可证后批准。
+- **未满足/未执行的发布门禁**：
+  - 真实供应商 API 授权与实网验收（API-02）；
+  - Docker 镜像构建、容器启动/健康检查与镜像漏洞扫描（本机 Docker 守护进程不可用；CI 已配置）；
+  - 真实 Authelia 回归（本版本未重跑，历史记录属于 V0.1.0）；
+  - 独立安全审计/渗透测试；
+  - 生产主机上的备份恢复演练（本次为隔离合成数据演练）；
+  - 许可证未确定；未获维护者授权创建 tag/推送/发布。
+- **已知限制**：前端 devDependencies 审计 8 项无上游修复（不进入运行镜像）；Provider 缓存/快照/限流/Token 缓存为单进程内存实现；未实现独立采购收货冲销；P3 功能未纳入。
+- **当前判断**：V1.0.0 的 P0～P2 代码、迁移、自动化测试、性能基准、SQLite 恢复演练、前端构建/单测/E2E（无真实供应商凭据路径）和文档已落地；**发布门禁尚未全部关闭，不能标记正式发布或创建 v1.0.0 tag**。需要维护者提供/确认供应商凭据并在具备 Docker 与安全扫描能力的环境完成剩余门禁，或明确批准记录延期项。

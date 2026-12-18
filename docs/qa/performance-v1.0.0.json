@@ -1,0 +1,139 @@
+{
+  "version": "1.0.0",
+  "generated_at": "2026-12-18T04:29:42.710702+00:00",
+  "environment": {
+    "cpu_model": "AMD Ryzen Embedded R2314 with Radeon Graphics",
+    "cpu_count": 4,
+    "memory_total_gb": 13.6,
+    "platform": "Linux-7.0.0-44-generic-x86_64-with-glibc2.39",
+    "python": "3.12.3",
+    "sqlite": "3.45.1",
+    "database": "sqlite",
+    "worker": "uvicorn single process"
+  },
+  "dataset": {
+    "parts": 20000,
+    "stock_movements": 100000,
+    "stock_items": 1000,
+    "seed_seconds": 6.37
+  },
+  "targets": {
+    "ordinary_pagination_p95_ms": 500,
+    "indexed_search_p95_ms": 500,
+    "csv_import_500_rows_seconds": 30
+  },
+  "pagination_and_search": {
+    "parts_page_1": {
+      "requests": 60,
+      "concurrency": 5,
+      "p50_ms": 103.9,
+      "mean_ms": 105.9,
+      "p95_ms": 136.55,
+      "p99_ms": 143.07,
+      "max_ms": 152.69
+    },
+    "parts_page_500": {
+      "requests": 60,
+      "concurrency": 5,
+      "p50_ms": 103.73,
+      "mean_ms": 109.52,
+      "p95_ms": 211.38,
+      "p99_ms": 215.79,
+      "max_ms": 220.91
+    },
+    "parts_search_internal_code": {
+      "requests": 60,
+      "concurrency": 5,
+      "p50_ms": 276.58,
+      "mean_ms": 274.63,
+      "p95_ms": 330.77,
+      "p99_ms": 339.28,
+      "max_ms": 349.62
+    },
+    "parts_search_mpn": {
+      "requests": 60,
+      "concurrency": 5,
+      "p50_ms": 283.37,
+      "mean_ms": 281.61,
+      "p95_ms": 361.81,
+      "p99_ms": 384.91,
+      "max_ms": 386.68
+    },
+    "global_search": {
+      "requests": 60,
+      "concurrency": 5,
+      "p50_ms": 275.48,
+      "mean_ms": 271.03,
+      "p95_ms": 333.21,
+      "p99_ms": 334.82,
+      "max_ms": 374.26
+    },
+    "parts_manufacturer_filter": {
+      "requests": 60,
+      "concurrency": 5,
+      "p50_ms": 118.32,
+      "mean_ms": 126.88,
+      "p95_ms": 230.86,
+      "p99_ms": 241.42,
+      "max_ms": 245.9
+    },
+    "movements_page_1": {
+      "requests": 60,
+      "concurrency": 5,
+      "p50_ms": 149.01,
+      "mean_ms": 160.03,
+      "p95_ms": 238.73,
+      "p99_ms": 263.13,
+      "max_ms": 266.67
+    },
+    "movements_part_filter": {
+      "requests": 60,
+      "concurrency": 5,
+      "p50_ms": 108.85,
+      "mean_ms": 116.81,
+      "p95_ms": 225.36,
+      "p99_ms": 238.24,
+      "max_ms": 238.42
+    }
+  },
+  "csv_import": {
+    "rows": 500,
+    "preview_seconds": 2.03,
+    "commit_seconds": 2.98,
+    "total_seconds": 5.01,
+    "target_seconds": 30,
+    "passed_target": true,
+    "applied_rows": 500
+  },
+  "export_parts_csv_seconds": 3.26,
+  "export_parts_csv_ok": true,
+  "concurrency": {
+    "concurrent_issue": {
+      "statuses": [
+        200,
+        409
+      ],
+      "quantities_after": [
+        "2"
+      ],
+      "no_negative_stock": true,
+      "passed": true
+    },
+    "concurrent_receipt": {
+      "statuses": [
+        200,
+        409
+      ],
+      "qty_received": "6",
+      "over_receive_prevented": true,
+      "passed": true
+    }
+  },
+  "acceptance": {
+    "parts_page_1_p95_within_target": true,
+    "parts_search_p95_within_target": true,
+    "csv_import_within_target": true,
+    "concurrent_issue_no_negative": true,
+    "concurrent_receipt_no_over_receive": true
+  }
+}

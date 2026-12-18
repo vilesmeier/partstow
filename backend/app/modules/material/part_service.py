@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import delete, exists, func, or_, select, update
 from sqlalchemy.orm import Session, selectinload
@@ -15,6 +15,7 @@ from app.core.db import Database
 from app.core.errors import ConflictError, DomainValidationError, NotFoundError
 from app.core.pagination import PageParams, resolve_sort
 from app.core.schemas import Page, make_page
+from app.core.types import utcnow
 from app.core.units import (
     convert_decimal,
     format_scaled,
@@ -29,6 +30,7 @@ from app.models import (
     BomVersion,
     Category,
     CodeSequence,
+    ExternalDataRecord,
     Location,
     Manufacturer,
     ParameterDefinition,
@@ -44,6 +46,7 @@ from app.models import (
     Supplier,
     SupplierPart,
     Tag,
+    User,
     part_tags,
 )
 from app.modules.audit.service import record_audit
@@ -69,6 +72,7 @@ from app.modules.material.schemas import (
     ParameterFilter,
     PartCreate,
     PartDetail,
+    PartExternalSourceView,
     PartParameterValueView,
     PartProjectReferenceView,
     PartPurchaseHistoryView,
@@ -94,6 +98,50 @@ from app.modules.material.service import (
     normalize_mpn,
 )
 from app.modules.purchase.availability import in_transit_quantities
+
+if TYPE_CHECKING:
+    from app.modules.external.schemas import ExternalSourceRecordInput
+
+
+def _username_for(session: Session, user_id: str | None) -> str | None:
+    if not user_id:
+        return None
+    return session.scalar(select(User.username).where(User.id == user_id))
+
+
+def _record_external_source(
+    session: Session,
+    ctx: ServiceContext,
+    part_id: str,
+    source: "ExternalSourceRecordInput",
+) -> None:
+    fields = list(dict.fromkeys(source.applied_fields))
+    session.add(
+        ExternalDataRecord(
+            part_id=part_id,
+            provider=source.provider,
+            external_id=source.external_id,
+            source_url=source.source_url,
+            queried_at=source.queried_at,
+            applied_at=utcnow(),
+            applied_by=ctx.actor_id,
+            action=source.action,
+            applied_fields_json=fields,
+        )
+    )
+    record_audit(
+        session,
+        ctx,
+        action=f"external_data.{source.action}",
+        target_type="part",
+        target_id=part_id,
+        summary=f"Applied external data from {source.provider}",
+        details={
+            "provider": source.provider,
+            "external_id": source.external_id,
+            "fields": fields,
+        },
+    )
 
 
 def _decimal_input(value: str, field: str) -> Decimal:
@@ -344,6 +392,32 @@ class PartService:
             )
             for item, order, supplier, supplier_part in purchase_rows
         ]
+        source_rows = (
+            session.execute(
+                select(ExternalDataRecord)
+                .where(ExternalDataRecord.part_id == part.id)
+                .order_by(ExternalDataRecord.applied_at.desc(), ExternalDataRecord.id.desc())
+                .limit(20)
+            )
+            .scalars()
+            .all()
+        )
+        external_sources = [
+            PartExternalSourceView(
+                id=record.id,
+                part_id=record.part_id,
+                provider=record.provider,
+                external_id=record.external_id,
+                source_url=record.source_url,
+                queried_at=record.queried_at,
+                applied_at=record.applied_at,
+                applied_by=record.applied_by,
+                applied_by_username=_username_for(session, record.applied_by),
+                action=record.action,
+                applied_fields=list(record.applied_fields_json or []),
+            )
+            for record in source_rows
+        ]
         return PartDetail(
             **read.model_dump(),
             description=part.description,
@@ -357,6 +431,7 @@ class PartService:
             ),
             project_references=project_references,
             purchase_history=purchase_history,
+            external_sources=external_sources,
         )
 
     def _duplicate_candidates(
@@ -555,15 +630,23 @@ class PartService:
                     )
                 )
             if q and q.strip():
-                pattern = f"%{_escape_like(q.strip().lower())}%"
-                conditions.append(
-                    or_(
-                        func.lower(Part.internal_code).like(pattern, escape="\\"),
-                        func.lower(Part.name).like(pattern, escape="\\"),
-                        func.lower(func.coalesce(Part.mpn, "")).like(pattern, escape="\\"),
-                        Part.tags.any(func.lower(Tag.name).like(pattern, escape="\\")),
-                    )
-                )
+                raw_query = q.strip()
+                pattern = f"%{_escape_like(raw_query.lower())}%"
+                normalized_query = normalize_mpn(raw_query) or raw_query.upper()
+                mpn_pattern = f"%{_escape_like(normalized_query)}%"
+                text_conditions = [
+                    func.lower(Part.internal_code).like(pattern, escape="\\"),
+                    func.lower(Part.name).like(pattern, escape="\\"),
+                    Part.mpn_normalized.like(mpn_pattern, escape="\\"),
+                ]
+                # Resolve matching tags once instead of scanning the tag
+                # relationship for every part row (important at 20k+ parts).
+                matched_tag_ids = session.scalars(
+                    select(Tag.id).where(func.lower(Tag.name).like(pattern, escape="\\"))
+                ).all()
+                if matched_tag_ids:
+                    text_conditions.append(Part.tags.any(Tag.id.in_(matched_tag_ids)))
+                conditions.append(or_(*text_conditions))
             if stock_status_filter:
                 if stock_status_filter == "out_of_stock":
                     conditions.append(available_expr <= 0)
@@ -599,7 +682,15 @@ class PartService:
                     selectinload(Part.tags),
                 )
             )
-            total = session.scalar(select(func.count()).select_from(statement.subquery())) or 0
+            if stock_status_filter:
+                total = session.scalar(select(func.count()).select_from(statement.subquery())) or 0
+            else:
+                # The stock summary joins are one-row-per-part and cannot change
+                # the row count; counting the parts table avoids aggregating
+                # stock for every page request.
+                total = (
+                    session.scalar(select(func.count()).select_from(Part).where(*conditions)) or 0
+                )
             order = column.desc() if descending else column.asc()
             rows = session.execute(
                 statement.order_by(order, Part.id).offset(page.offset).limit(page.page_size)
@@ -622,7 +713,13 @@ class PartService:
             return make_page(items, total, page.page, page.page_size)
 
     # ------------------------------------------------------------------ create
-    def create_part(self, ctx: ServiceContext, payload: PartCreate) -> PartDetail:
+    def create_part(
+        self,
+        ctx: ServiceContext,
+        payload: PartCreate,
+        *,
+        external_source: "ExternalSourceRecordInput | None" = None,
+    ) -> PartDetail:
         name = _clean_required_text(payload.name, "name", 200)
         base_unit = _normalize_quantity_unit(payload.base_unit)
         _validate_integer_unit(base_unit, payload.quantity_scale)
@@ -702,6 +799,8 @@ class PartService:
                     "mpn": mpn,
                 },
             )
+            if external_source is not None:
+                _record_external_source(session, ctx, part.id, external_source)
             _flush(session)
             session.expire_all()
             created = self._load_part(session, part.id)
@@ -727,7 +826,14 @@ class PartService:
         return self._generate_internal_code(session)
 
     # ------------------------------------------------------------------ update
-    def update_part(self, ctx: ServiceContext, part_id: str, payload: PartUpdate) -> PartDetail:
+    def update_part(
+        self,
+        ctx: ServiceContext,
+        part_id: str,
+        payload: PartUpdate,
+        *,
+        external_source: "ExternalSourceRecordInput | None" = None,
+    ) -> PartDetail:
         fields = payload.model_fields_set - {"revision"}
 
         def operation(session: Session) -> PartDetail:
@@ -938,6 +1044,8 @@ class PartService:
                 summary=f"Updated part {part.internal_code}",
                 details={"changed": sorted(fields)},
             )
+            if external_source is not None:
+                _record_external_source(session, ctx, part.id, external_source)
             _flush(session)
             session.expire_all()
             updated = self._load_part(session, part.id)

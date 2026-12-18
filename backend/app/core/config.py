@@ -54,6 +54,21 @@ class Settings(BaseSettings):
         "client_secret_basic"
     )
 
+    # External material data providers. Credentials are read from the
+    # environment or a protected secret file and are never persisted in the
+    # database, returned by the API, or written to logs.
+    digikey_client_id: str | None = None
+    digikey_client_secret: str | None = None
+    digikey_client_secret_file: Path | None = None
+    external_api_connect_timeout_seconds: float = Field(default=5.0, gt=0, le=60)
+    external_api_request_timeout_seconds: float = Field(default=15.0, gt=0, le=120)
+    external_api_max_retries: int = Field(default=2, ge=0, le=5)
+    external_api_retry_backoff_seconds: float = Field(default=0.5, ge=0, le=10)
+    external_api_max_retry_wait_seconds: float = Field(default=5.0, ge=0, le=30)
+    external_api_rate_limit_per_minute: int = Field(default=60, ge=1, le=600)
+    external_api_cache_ttl_seconds: int = Field(default=600, ge=0, le=86400)
+    external_api_max_page_size: int = Field(default=50, ge=1, le=100)
+
     @field_validator("database_url")
     @classmethod
     def _validate_database_url(cls, value: str) -> str:
@@ -147,6 +162,22 @@ class Settings(BaseSettings):
                 raise ValueError(
                     "OIDC is enabled but required settings are missing: " + ", ".join(missing)
                 )
+
+        if self.digikey_client_secret is not None and self.digikey_client_secret_file is not None:
+            raise ValueError(
+                "digikey_client_secret and digikey_client_secret_file are mutually exclusive"
+            )
+        if self.digikey_client_secret_file is not None:
+            try:
+                self.digikey_client_secret = self.digikey_client_secret_file.read_text(
+                    encoding="utf-8"
+                ).strip()
+            except OSError as exc:
+                raise ValueError(f"digikey_client_secret_file cannot be read: {exc}") from exc
+        if bool(self.digikey_client_id) != bool(self.digikey_client_secret):
+            raise ValueError(
+                "digikey_client_id and digikey_client_secret (or _file) must be configured together"
+            )
         return self
 
     @property
@@ -170,6 +201,10 @@ class Settings(BaseSettings):
     @property
     def trusted_proxies_list(self) -> tuple[str, ...]:
         return tuple(item.strip() for item in self.trusted_proxies.split(",") if item.strip())
+
+    @property
+    def digikey_configured(self) -> bool:
+        return bool(self.digikey_client_id and self.digikey_client_secret)
 
 
 @lru_cache(maxsize=1)

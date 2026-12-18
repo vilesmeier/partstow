@@ -6,6 +6,7 @@ import csv
 import hashlib
 import os
 import tempfile
+import zipfile
 from collections.abc import Callable
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -93,6 +94,10 @@ from app.modules.project.matching import (
     normalize_designators,
     parse_bom_quantity,
 )
+
+XLSX_MAX_ENTRIES = 2000
+XLSX_MIN_UNCOMPRESSED_LIMIT = 128 * 1024 * 1024
+MAX_IMPORT_COLUMNS = 256
 
 SUPPORTED_IMPORT_TYPES = {"parts", "opening_stock", "bom"}
 SUPPORTED_EXTENSIONS = {".csv", ".xlsx"}
@@ -332,6 +337,7 @@ class ImportService:
             headers = [_cell_text(value) for value in raw_rows[0]]
             row_values = raw_rows[1:]
         elif extension == ".xlsx":
+            self._validate_xlsx_archive(path)
             try:
                 workbook = load_workbook(path, read_only=True, data_only=True)
             except Exception as exc:
@@ -351,7 +357,18 @@ class ImportService:
                         "Import file has no header row", code="empty_import_file"
                     )
                 headers = [_cell_text(value) for value in first]
-                row_values = [[_cell_text(cell) for cell in row] for row in raw_iter]
+                row_values = []
+                for row in raw_iter:
+                    normalized_row = [_cell_text(cell) for cell in row]
+                    if not any(value.strip() for value in normalized_row):
+                        continue
+                    row_values.append(normalized_row)
+                    if len(row_values) > self.settings.import_max_rows:
+                        raise DomainValidationError(
+                            "Import file exceeds the configured limit of "
+                            f"{self.settings.import_max_rows} data rows",
+                            code="too_many_import_rows",
+                        )
             finally:
                 workbook.close()
         else:
@@ -370,6 +387,11 @@ class ImportService:
             )
         if len(set(headers)) != len(headers):
             raise DomainValidationError("Column headers must be unique", code="invalid_import_file")
+        if len(headers) > MAX_IMPORT_COLUMNS:
+            raise DomainValidationError(
+                f"Import files may have at most {MAX_IMPORT_COLUMNS} columns",
+                code="too_many_import_columns",
+            )
         parsed_rows: list[tuple[int, dict[str, str]]] = []
         for index, values in enumerate(row_values, start=2):
             if extension == ".csv":
@@ -391,6 +413,39 @@ class ImportService:
                     code="too_many_import_rows",
                 )
         return _ParsedFile(headers=headers, rows=parsed_rows)
+
+    def _validate_xlsx_archive(self, path: Path) -> None:
+        """Reject zip bombs and unsafe member paths before openpyxl reads XLSX."""
+        try:
+            with zipfile.ZipFile(path) as archive:
+                entries = archive.infolist()
+        except (zipfile.BadZipFile, OSError) as exc:
+            raise DomainValidationError(
+                "XLSX file could not be read", code="invalid_import_file"
+            ) from exc
+        if len(entries) > XLSX_MAX_ENTRIES:
+            raise DomainValidationError(
+                "XLSX archive contains too many entries", code="invalid_import_file"
+            )
+        limit = max(XLSX_MIN_UNCOMPRESSED_LIMIT, self.settings.upload_max_size * 20)
+        total = 0
+        for info in entries:
+            name = info.filename
+            if (
+                name.startswith("/")
+                or "\\" in name
+                or any(part == ".." for part in name.split("/"))
+            ):
+                raise DomainValidationError(
+                    "XLSX archive contains an unsafe member path",
+                    code="invalid_import_file",
+                )
+            total += info.file_size
+            if total > limit:
+                raise DomainValidationError(
+                    "XLSX archive expands beyond the allowed size",
+                    code="invalid_import_file",
+                )
 
     # ------------------------------------------------------------------ mapping
     def _allowed_fields(self, import_type: str) -> set[str]:

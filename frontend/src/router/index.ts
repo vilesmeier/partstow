@@ -118,6 +118,12 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '导入' },
       },
       {
+        path: 'tokens',
+        name: 'tokens',
+        component: () => import('@/views/ApiTokensView.vue'),
+        meta: { title: 'API 令牌' },
+      },
+      {
         path: 'system',
         name: 'system',
         component: () => import('@/views/SystemView.vue'),

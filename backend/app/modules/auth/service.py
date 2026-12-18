@@ -122,6 +122,12 @@ class AuthContext:
     session_id: str
     csrf_token: str
     auth_method: str
+    token_id: str | None = None
+    token_scopes: frozenset[str] = frozenset()
+
+    @property
+    def is_api_token(self) -> bool:
+        return self.auth_method == "token"
 
 
 @dataclass(frozen=True)

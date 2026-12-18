@@ -11,7 +11,13 @@ from app.core.context import ServiceContext, get_request_id
 from app.core.db import Database
 from app.core.errors import ForbiddenError
 from app.core.pagination import MAX_PAGE_SIZE, PageParams
+from app.core.security import SESSION_COOKIE_NAME
 from app.modules.auth.schemas import UserView
+from app.modules.auth.scopes import (
+    additional_required_token_scopes,
+    required_token_scopes,
+    token_can_use_permission,
+)
 from app.modules.auth.service import AuthContext, AuthService
 
 UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
@@ -45,7 +51,11 @@ def get_auth_context(
     request: Request,
     auth_service: Annotated[AuthService, Depends(get_auth_service)],
 ) -> AuthContext:
-    cookie = request.cookies.get("partstow_session")
+    authorization = request.headers.get("authorization")
+    if authorization is not None:
+        token_service = request.app.state.token_service
+        return token_service.resolve_authorization(authorization)
+    cookie = request.cookies.get(SESSION_COOKIE_NAME)
     return auth_service.resolve_session(cookie)
 
 
@@ -53,6 +63,28 @@ def get_authenticated(
     request: Request,
     auth: Annotated[AuthContext, Depends(get_auth_context)],
 ) -> AuthContext:
+    if auth.auth_method == "token":
+        allowed = required_token_scopes(request.method, request.url.path)
+        if allowed is None:
+            raise ForbiddenError(
+                "token_scope_not_allowed",
+                "API tokens cannot access this endpoint",
+            )
+        if allowed and not (auth.token_scopes & allowed):
+            raise ForbiddenError(
+                "insufficient_scope",
+                "API token lacks the required scope",
+                details={"required_scopes": sorted(allowed)},
+            )
+        additional = additional_required_token_scopes(request.method, request.url.path)
+        missing_additional = additional - auth.token_scopes
+        if missing_additional:
+            raise ForbiddenError(
+                "insufficient_scope",
+                "API token lacks the required scope",
+                details={"required_scopes": sorted(missing_additional)},
+            )
+        return auth
     if request.method in UNSAFE_METHODS:
         csrf = request.headers.get("x-csrf-token")
         if not csrf or csrf != auth.csrf_token:
@@ -68,6 +100,14 @@ def require_permission(permission: str):
             raise ForbiddenError(
                 "permission_denied",
                 "You do not have permission to perform this action",
+                details={"required_permission": permission},
+            )
+        if auth.token_id is not None and not token_can_use_permission(
+            auth.token_scopes, permission
+        ):
+            raise ForbiddenError(
+                "insufficient_scope",
+                "API token lacks the required scope for this permission",
                 details={"required_permission": permission},
             )
         return auth
