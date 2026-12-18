@@ -63,8 +63,6 @@ jobs:
     timeout-minutes: 20
     env:
       PARTSTOW_SECRET_KEY: ci-only-session-secret-0123456789abcdef
-      PARTSTOW_DATA_DIR: ${{ runner.temp }}/partstow-e2e-data
-      PARTSTOW_DATABASE_URL: sqlite:///${{ runner.temp }}/partstow-e2e-data/partstow.db
       PARTSTOW_BASE_URL: http://127.0.0.1:8000
       PARTSTOW_FRONTEND_DIST: ${{ github.workspace }}/frontend/dist
       E2E_USERNAME: e2eadmin
@@ -85,6 +83,9 @@ jobs:
           npm ci --prefix frontend
           npm run build --prefix frontend
       - name: Prepare E2E database and admin
+        env:
+          PARTSTOW_DATA_DIR: ${{ runner.temp }}/partstow-e2e-data
+          PARTSTOW_DATABASE_URL: sqlite:///${{ runner.temp }}/partstow-e2e-data/partstow.db
         run: |
           mkdir -p "$PARTSTOW_DATA_DIR"
           cd backend
@@ -96,6 +97,9 @@ jobs:
           npx playwright install --with-deps chromium
       - name: Start backend and run Playwright E2E
         working-directory: frontend
+        env:
+          PARTSTOW_DATA_DIR: ${{ runner.temp }}/partstow-e2e-data
+          PARTSTOW_DATABASE_URL: sqlite:///${{ runner.temp }}/partstow-e2e-data/partstow.db
         run: |
           cd ../backend
           python -m uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8000 --no-access-log > /tmp/partstow-e2e.log 2>&1 &
