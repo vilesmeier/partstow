@@ -7,7 +7,7 @@
 | V0.1.0 | P0 | Foundation | 历史基线（附注 tag `v0.1.0`；镜像未发布；部分发布门禁待外部环境验证） |
 | V0.2.0 | P1 | Workflow | 附注 tag `v0.2.0`；未发布镜像（历史记录归档于实现状态） |
 | V1.0.0 | P2 | Stable | 已创建并推送 tag `v1.0.0`；镜像/Release 未发布；发布门禁部分待外部环境/维护者确认 |
-| V1.1.0 | P2/P3 增量授权 | Intelligence & Connectivity | 开发树已实现并验证；已按授权提交；推送待完成；未打 tag/发布；真实 AI Provider、Docker、Authelia/MCP 客户端和独立审计待外部环境 |
+| V1.1.0 | P2/P3 增量授权 | Intelligence & Connectivity | 开发树已实现并验证；已按授权提交并推送；未打 tag/发布；真实 AI Provider、Docker、Authelia/MCP 客户端和独立审计待外部环境 |
 | V1.x | P3 | Extensions | 待确认 |
 
 ## V0.1.0 — Foundation
@@ -64,7 +64,7 @@
 
 目标：在 v1.0.0 之上按 [V1.1.0 需求增补](PartStow-v1.1.0-Requirements.md) 增量增加可选智能与连接能力；保持单容器、SQLite/PostgreSQL、OIDC/RBAC、本地附件与现有库存/BOM/采购事务规则。
 
-开发树状态见 [V1.1.0 实现状态](implementation-status-v1.1.0.md) 与 [V1.1.0 验收报告](acceptance-v1.1.0.md)。版本号更新为 `1.1.0`、新增迁移 `d5f8a2c9e1b7`，已按用户授权提交；推送待完成；**未创建 tag**，Docker 镜像与 Release 未发布。真实 AI Provider 凭据与模型服务、真实 DigiKey 凭据、Docker 实机、真实 Authelia/目标 MCP 客户端兼容性、独立安全审计仍待目标环境/维护者确认；不得将未验证项标记为通过。
+开发树状态见 [V1.1.0 实现状态](implementation-status-v1.1.0.md) 与 [V1.1.0 验收报告](acceptance-v1.1.0.md)。版本号更新为 `1.1.0`、新增迁移 `d5f8a2c9e1b7`，已按用户授权提交并推送；**未创建 tag**，Docker 镜像与 Release 未发布。真实 AI Provider 凭据与模型服务、真实 DigiKey 凭据、Docker 实机、真实 Authelia/目标 MCP 客户端兼容性、独立安全审计仍待目标环境/维护者确认；不得将未验证项标记为通过。
 
 - MCP-01～04：官方 Python SDK Streamable HTTP 只读 MCP Server、17 个 Tools、5 个 Resources 模板、5 个科研工作流 Prompts、API Token 认证/Scope/RBAC/审计/限流与运行时启停。
 - WH-01～03：Webhook 订阅与测试、业务事件、事务型 Outbox、异步投递/重试/历史/手工重发、HMAC 签名与 SSRF 防护。

@@ -1,6 +1,6 @@
 # PartStow — 开发指南
 
-> 状态：V1.1.0 Intelligence & Connectivity 开发树已实现（版本号 1.1.0，基于 tag `v1.0.0`），已按用户授权提交；推送待完成；未创建 tag 或正式发布。本文命令已在本地环境中验证（除特别标注外）；Docker 构建因当前开发环境无法访问 Docker 守护进程而未实际执行；真实 Authelia 4.39.28 与目标 MCP 客户端兼容性未在本版本重跑；真实 DigiKey/AI Provider 凭据未提供，Provider/AI 仅完成适配器与契约测试。验证记录见 [V1.1.0 验收报告](acceptance-v1.1.0.md)；v1.0.0 历史见 [V1.0.0 验收报告](acceptance-v1.0.0.md)。
+> 状态：V1.1.0 Intelligence & Connectivity 开发树已实现（版本号 1.1.0，基于 tag `v1.0.0`），已按用户授权提交并推送；未创建 tag 或正式发布。本文命令已在本地环境中验证（除特别标注外）；Docker 构建因当前开发环境无法访问 Docker 守护进程而未实际执行；真实 Authelia 4.39.28 与目标 MCP 客户端兼容性未在本版本重跑；真实 DigiKey/AI Provider 凭据未提供，Provider/AI 仅完成适配器与契约测试。验证记录见 [V1.1.0 验收报告](acceptance-v1.1.0.md)；v1.0.0 历史见 [V1.0.0 验收报告](acceptance-v1.0.0.md)。
 
 ## 1. 技术栈及版本
 

@@ -1,6 +1,6 @@
 # PartStow — 部署与运行
 
-> 状态：V1.1.0 Intelligence & Connectivity 开发树已实现（基于 tag `v1.0.0`），Dockerfile、SQLite Compose 与 PostgreSQL Compose 配置已更新为 `partstow:1.1.0` 本地标签；已按用户授权提交；推送待完成，未创建 tag；**镜像构建与容器启动尚未实际验证，正式镜像未发布**。当前开发环境无法访问 Docker 守护进程；`compose.yaml` 与 `compose.postgres.yaml` 此前通过 `docker compose config -q`（使用临时环境变量），V1.1.0 改动后需在目标环境复核。真实 Authelia 4.39.28、目标 MCP 客户端、真实供应商/AI Provider 凭据未在本版本实测。以下命令是交付配置的使用说明，首次部署必须在目标主机上实测并把结果记录到发布记录中。
+> 状态：V1.1.0 Intelligence & Connectivity 开发树已实现（基于 tag `v1.0.0`），Dockerfile、SQLite Compose 与 PostgreSQL Compose 配置已更新为 `partstow:1.1.0` 本地标签；已按用户授权提交并推送，未创建 tag；**镜像构建与容器启动尚未实际验证，正式镜像未发布**。当前开发环境无法访问 Docker 守护进程；`compose.yaml` 与 `compose.postgres.yaml` 此前通过 `docker compose config -q`（使用临时环境变量），V1.1.0 改动后需在目标环境复核。真实 Authelia 4.39.28、目标 MCP 客户端、真实供应商/AI Provider 凭据未在本版本实测。以下命令是交付配置的使用说明，首次部署必须在目标主机上实测并把结果记录到发布记录中。
 
 ## 1. 交付形态
 
