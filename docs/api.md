@@ -360,9 +360,65 @@ curl -sS "$PARTSTOW_URL/api/v1/external/search?provider=digikey&mpn=RC0603FR-071
 
 ## 15. 尚未实现或未验证（后续版本/外部环境）
 
-- 真实供应商 API 凭据联网验收（适配器与契约测试已完成；API-02 不得仅凭 Mock 标记验收通过）。
-- 库存预留、低库存通知、国际化、主题（P3，待确认）。
+- 真实供应商 API / 真实 AI Provider 凭据联网验收（适配器与契约测试已完成；API-02/AI Provider 不得仅凭 Mock 标记验收通过）。
+- 库存预留、邮件低库存通知、国际化、主题（P3，待确认；出站 Webhook 低库存通知已由 v1.1.0 实现）。
 - 采购收货的独立冲销/更正流程（当前通用冲销接口明确拒绝收货关联流水）。
-- Docker 镜像构建/启动、反向代理组合与真实供应商/生产环境恢复演练仍待目标环境验证；本开发环境 Docker 守护进程不可用。
+- Docker 镜像构建/启动、反向代理组合、Docker 空库/升级、真实 Authelia/目标 MCP 客户端兼容性、独立安全审计与生产环境恢复演练仍待目标环境验证；本开发环境 Docker 守护进程不可用。
 
 采购不记录价格、金额、币种或成本；本 API 也不提供条码/二维码/标签打印。
+
+## 16. AI 与器件比较（v1.1.0）
+
+AI 端点默认要求登录（Cookie 会话或具备相应 Scope 的 API Token）；AI 配置修改/测试要求 Admin。所有 AI 任务输入需要 `confirm_send: true`，否则返回 `422 ai_confirmation_required`。AI 输出不直接写入业务表，写入仍由现有 PartService 校验。
+
+| 方法与路径 | 说明 |
+|---|---|
+| `GET /ai/info` | 登录用户可读的 AI 可用状态、能力、数据处理策略与限制（不含凭据/任务模型/API Base） |
+| `GET /ai/config` | 管理员读取 Provider 配置/能力/限制/任务模型；不返回 API Key |
+| `PATCH /ai/config` | 管理员修改启用状态、任务模型覆盖和数据处理策略；不修改凭据 |
+| `POST /ai/config/test` | 管理员执行连接测试；生成连接测试任务并记录执行结果/用量 |
+| `GET /ai/jobs` | 当前用户的 AI 任务分页；Admin 可查看全部 |
+| `GET /ai/jobs/{job_id}` | 任务状态、错误、结果（仅属于当前用户或 Admin） |
+| `POST /ai/part-candidates` | 智能建档候选任务：MPN/SKU/描述/可选 Datasheet（需 part_id）/可选分类；返回 202 任务 |
+| `POST /ai/datasheets/parse` | Datasheet PDF 解析任务：part_id + attachment_id；返回 202 任务 |
+| `GET /ai/extractions` | 分页查询参数候选；可按 part_id/job_id/status 过滤 |
+| `PATCH /ai/extractions/{candidate_id}` | 审核候选：批准/拒绝/待定、值类型、规范化值/单位、参数定义映射、变体确认和备注；批准前必须已映射、规范化且具备页码/证据 |
+| `POST /ai/extractions/apply` | 人工确认的参数写入物料：`{part_id, candidate_ids, revision}`；全部候选须已批准、无变体冲突、属于物料分类定义；事务内更新物料并标记已应用 |
+| `POST /ai/search` | 自然语言查询：`{query, confirm_send, limit}`；返回结构化条件与真实查询结果；未知/歧义字段/参数/单位拒绝，不执行任意 SQL |
+| `POST /ai/compare-summary` | 基于确定性比较结果生成可选 AI 摘要：`{part_ids, parameter_keys?, criteria?, package?, min_available?, confirm_send}` |
+| `POST /compare/parts` | 确定性器件比较（不依赖 AI）：`{part_ids (2-10), parameter_keys?, criteria?, package?, min_available?}`；返回部件、参数对齐、测试条件、库存与条件判定 |
+
+- `PartCreate`/`PartUpdate` 新增可选 `ai_source: {job_id, applied_fields: [...]}`，只用于从 AI 候选表单应用后的来源追溯；服务端校验任务存在、已成功完成、属于当前用户，并写 `external_data_records(provider="ai", external_id=job_id)` 与审计。未知/伪造任务返回 `422 ai_job_not_available`。
+- 候选输出/审核错误码：`ai_job_not_found`、`ai_confirmation_required`、`ai_job_not_available`、`candidate_not_found`、`candidate_not_approved`、`candidate_unmapped`、`candidate_variant_conflict`、`candidate_invalid_value`、`candidate_missing_evidence`、`candidate_definition_invalid`、`candidate_duplicate_definition`、`candidate_part_mismatch`。AI Provider 错误：`ai_not_configured`（409）、`ai_disabled`（409）、`ai_timeout`、`ai_provider_unavailable`、`ai_rate_limited`、`ai_auth_failed`、`ai_model_or_endpoint_not_found`、`ai_request_rejected`、`ai_invalid_json`、`ai_schema_invalid` 等；失败任务保留 `error_code/error_message` 与用量。
+- 资源限制：`ai_max_input_chars`、`ai_max_output_tokens`、`ai_max_pdf_pages`、`ai_max_pdf_bytes`、任务输入/输出大小与保留期；PDF 当前仅支持文本层，OCR/视觉未启用。AI Provider 凭据/Base/Key 只在服务端配置；`/ai/info` 与普通响应不返回凭据。
+- 单位：比较/参数过滤以本地定义单位族计算；AI 单位别名（如 mΩ）在服务端转换；未知或不兼容单位不会被猜测为可写值。
+- 器件比较中，同一参数存在不同已批准 Datasheet 测试条件时标记 `comparable=false`，原因如 `test_condition_mismatch`；缺失定义/值/`no_values` 不视为相等。
+
+## 17. Webhook（v1.1.0）
+
+所有 `/webhooks` 管理端点均要求 Cookie 会话的 `system.admin`；API Token 禁止访问。唯一管理页测试投递返回结果并写入投递历史。
+
+| 方法与路径 | 说明 |
+|---|---|
+| `GET /webhooks/events` | 支持的业务事件及说明 |
+| `GET/POST /webhooks/subscriptions` | 列出/创建订阅；创建响应返回一次签名密钥与警告；支持事件、分类/制造商/物料/项目过滤、超时、最大尝试次数、初始退避、启用 |
+| `GET/PATCH/DELETE /webhooks/subscriptions/{id}` | 读取（不含密钥）/更新/删除；更新 `secret` 可轮换（列表不显示）；删除会级联删除该订阅的投递记录 |
+| `POST /webhooks/subscriptions/{id}/rotate-secret` | 轮换签名密钥并仅返回一次 |
+| `POST /webhooks/subscriptions/{id}/test` | 同步测试投递并记录结果；不执行任何业务写入 |
+| `GET /webhooks/deliveries` | 分页投递历史：订阅、状态、事件类型过滤；含尝试次数、状态码、失败原因、下次重试时间 |
+| `POST /webhooks/deliveries/{id}/retry` | 手工重发失败投递；不重新执行原业务；处理中或已成功投递拒绝 |
+| `GET /webhooks/deliveries/{id}` | 投递详情（含事件载荷；不返回签名密钥） |
+
+签名算法：`X-PartStow-Signature: sha256=<hex(HMAC_SHA256(secret, X-PartStow-Timestamp + "." + raw_request_body))>`；请求体为 UTF-8 JSON 原始字节，不重新格式化。请求头还包括 `X-PartStow-Event-Id`、`X-PartStow-Event-Type`、`X-PartStow-Timestamp`（Unix 秒）。建议接收端按 `event_id` 去重。测试投递事件类型为 `webhook.test`，不与业务事件订阅混淆。
+
+事件信封：`event_id`、`event_type`、`schema_version`、`occurred_at`、`object_type`、`object_id`、`request_id`、`data`。至少一次投递；2xx 成功；3xx 不跟随并视为永久失败；4xx（除 408/429）永久失败；408/429/5xx/超时/网络错误可临时重试；超过订阅最大尝试次数标记 failed。Worker 通过数据库锁/条件更新认领，应用重启可恢复待处理/过期锁记录。SSRF 目标校验在创建、更新、测试和投递时执行；默认公网地址、受控端口；内网主机需 `PARTSTOW_WEBHOOK_ALLOWED_HOSTS` 明确加入。签名密钥用 `PARTSTOW_SECRET_KEY` 派生 Fernet 密钥加密；更换应用密钥后需重新设置订阅密钥。
+
+## 18. MCP（v1.1.0）
+
+- MCP 服务端点为 `/mcp`（也接受 `/mcp/`），Streamable HTTP、无状态 JSON 响应；默认关闭。管理端点在 `/api/v1/mcp/status` 与 `/api/v1/mcp/settings`（Admin 会话，Token 禁止）。
+- 认证：`Authorization: Bearer <PartStow API Token>`；每次 HTTP 请求与 Tool/Resource 调用重新校验 Token、用户状态、RBAC 与 Scope。Tool/Resource 所需 Scope 分别为：materials:read（物料/参数/比较/替代/低库存/物料使用）、attachments:read（Datasheet 链接）、inventory:read（库存/库位）、projects:read（项目/BOM/缺料）、purchase:read（采购/在途）；具体见 `/api/v1/mcp/status` 与系统管理 MCP 页。当前实现**不是**完整标准 OAuth Resource Server，只兼容可设置自定义 Bearer 的 MCP 客户端；OAuth discovery 客户端需网关或后续实现。
+- 只读 Tools：search_parts、get_part、get_part_parameters、compare_parts、get_alternative_parts、get_datasheet_links、get_stock、get_stock_locations、get_low_stock_parts、list_projects、get_project、list_boms、get_bom、analyze_shortage、list_purchase_orders、get_incoming_stock、get_part_usage。无写入工具、无 SQL、无文件/命令工具。
+- Resources 模板：`partstow://parts/{id}`、`partstow://parts/{id}/parameters`、`partstow://parts/{id}/stock`、`partstow://projects/{id}`、`partstow://boms/{id}/versions/{version}`；与 Tools 共用权限/审计包装。
+- Prompts：compare_power_devices、analyze_project_shortage、find_alternative_stock、review_bom、procurement_progress_summary；不读取业务数据或凭据。
+- 限制：每 Token 每分钟 `PARTSTOW_MCP_RATE_LIMIT_PER_MINUTE` 请求、最大并发 `PARTSTOW_MCP_MAX_CONCURRENCY`、请求体 `PARTSTOW_MCP_MAX_REQUEST_BODY_BYTES`、工具分页上限 50；支持 HTTP Host/DNS rebinding 校验、审计记录工具/身份/时间/结果/request_id，不记录凭据或完整敏感数据。
+- 真实 Authelia 与商业/目标 MCP 客户端兼容性未验证；已验证官方 MCP Python SDK 客户端通过真实 HTTP 完成初始化、工具列表/调用、Resource 读取和 Prompt 获取。

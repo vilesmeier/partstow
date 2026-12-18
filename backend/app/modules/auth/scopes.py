@@ -131,6 +131,20 @@ def required_token_scopes(method: str, path: str) -> frozenset[str] | None:
         return None
     if head in {"settings", "users", "audit-logs", "api-tokens"}:
         return None
+    if head in {"webhooks", "mcp"}:
+        return None
+    if head == "compare":
+        return frozenset({SCOPE_MATERIALS_READ})
+    if head == "ai":
+        if len(segments) >= 2 and segments[1] in {"config", "providers"}:
+            return None
+        if len(segments) >= 2 and segments[1] == "search":
+            return _ANY_READ
+        if len(segments) >= 2 and segments[1] == "compare-summary":
+            return frozenset({SCOPE_MATERIALS_READ})
+        if is_read:
+            return frozenset({SCOPE_MATERIALS_READ})
+        return frozenset({SCOPE_MATERIALS_WRITE})
     if head == "external":
         if len(segments) >= 2 and segments[1] == "providers":
             # GET /external/providers feeds the search UI; updates and tests
@@ -211,10 +225,16 @@ def additional_required_token_scopes(method: str, path: str) -> frozenset[str]:
         clean_path = clean_path[len("/api/v1") :] or "/"
     if len(clean_path) > 1:
         clean_path = clean_path.rstrip("/")
-    if method.upper() != "GET":
-        return frozenset()
     segments = [segment for segment in clean_path.strip("/").split("/") if segment]
     if not segments:
+        return frozenset()
+    if (
+        segments[0] == "ai"
+        and len(segments) >= 2
+        and segments[1] in {"jobs", "datasheets", "extractions", "part-candidates"}
+    ):
+        return frozenset({SCOPE_ATTACHMENTS_READ})
+    if method.upper() != "GET":
         return frozenset()
     if segments[0] == "dashboard":
         return _DASHBOARD_SCOPES

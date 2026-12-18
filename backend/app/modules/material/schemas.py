@@ -115,6 +115,11 @@ class AlternativePartView(BaseModel):
     updated_at: datetime
 
 
+class PartAiSourceInput(BaseModel):
+    job_id: str = Field(min_length=1, max_length=36)
+    applied_fields: list[str] = Field(default_factory=list, max_length=200)
+
+
 class PartCreate(BaseModel):
     internal_code: str | None = Field(default=None, max_length=64)
     name: str = Field(min_length=1, max_length=200)
@@ -129,6 +134,7 @@ class PartCreate(BaseModel):
     tags: list[str] = Field(default_factory=list)
     parameters: list[ParameterValueInput] = Field(default_factory=list)
     status: PartMutableStatus = "active"
+    ai_source: PartAiSourceInput | None = None
 
 
 class PartUpdate(BaseModel):
@@ -145,6 +151,7 @@ class PartUpdate(BaseModel):
     tags: list[str] | None = None
     parameters: list[ParameterValueInput] | None = None
     status: PartMutableStatus | None = None
+    ai_source: PartAiSourceInput | None = None
 
 
 class PartRevisionRequest(BaseModel):

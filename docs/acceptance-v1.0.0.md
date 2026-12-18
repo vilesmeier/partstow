@@ -1,5 +1,7 @@
 # PartStow V1.0.0 Stable — 稳定版本验收报告
 
+> 历史版本记录：当前开发树为 V1.1.0，见 [V1.1.0 验收报告](acceptance-v1.1.0.md)。本文保留为 v1.0.0 tag 的验收历史。
+
 日期：2026-12-18　版本：`1.0.0`　状态：**已按维护者授权提交、推送并创建/推送 tag `v1.0.0`；未发布 Docker 镜像或 Release 产物**
 
 > 本报告按任务要求区分：**已实现、已验证、验证失败、尚未验证、未获准延期**。除维护者明确批准外，不把未验证或未执行项写成通过；P3 功能不属于本版本范围。证据文件：`docs/qa/performance-v1.0.0.json`、`docs/qa/backup-restore-v1.0.0.json`、[实现状态](implementation-status.md)、[FEATURES](FEATURES.md) 第 6 节。许可证仍未确定，未擅自选择。

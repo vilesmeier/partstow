@@ -467,6 +467,7 @@ export interface PartCreate {
   tags?: string[]
   parameters?: ParameterValueInput[]
   status?: PartMutableStatus
+  ai_source?: PartAiSourceInput | null
 }
 
 export interface PartUpdate {
@@ -483,6 +484,7 @@ export interface PartUpdate {
   tags?: string[]
   parameters?: ParameterValueInput[]
   status?: PartMutableStatus
+  ai_source?: PartAiSourceInput | null
 }
 
 export interface PartListParams {
@@ -1671,4 +1673,363 @@ export interface ExternalPartCreateRequest {
   snapshot_id: string
   part: PartCreate
   applied_fields: string[]
+}
+
+// ---------------------------------------------------------------- v1.1 AI / webhooks / MCP / comparison
+export interface PartAiSourceInput {
+  job_id: string
+  applied_fields: string[]
+}
+
+export interface AiProviderInfo {
+  provider: string
+  display_name: string
+  configured: boolean
+  enabled: boolean
+  available: boolean
+  api_base: string | null
+  api_key_configured: boolean
+  credential_source: string
+  default_model: string | null
+  task_models: Record<string, string>
+  capabilities: Record<string, boolean>
+  data_policy: string
+  limits: Record<string, unknown>
+  notes: string[]
+}
+
+export interface AiProviderConfigUpdate {
+  enabled?: boolean
+  task_models?: Record<string, string>
+  data_policy?: string
+}
+
+export interface AiConnectionTestResult {
+  ok: boolean
+  job_id: string
+  code?: string | null
+  message?: string | null
+  latency_ms?: number | null
+  model?: string | null
+  usage?: Record<string, number> | null
+}
+
+export interface AiJobView {
+  id: string
+  kind: string
+  status: 'queued' | 'running' | 'completed' | 'failed'
+  provider: string
+  model: string | null
+  task: string
+  part_id: string | null
+  attachment_id: string | null
+  error_code: string | null
+  error_message: string | null
+  usage: Record<string, unknown> | null
+  created_at: string
+  started_at: string | null
+  finished_at: string | null
+}
+
+export interface AiJobDetail extends AiJobView {
+  request_id: string | null
+  result: Record<string, unknown> | null
+}
+
+export interface AiFieldDiff {
+  field: string
+  label: string
+  local_value: unknown
+  candidate_value: unknown
+  source: string
+  status: string
+  note: string | null
+}
+
+export interface AiParameterPreview {
+  key: string
+  label: string
+  definition_id: string | null
+  matched: boolean
+  data_type: string | null
+  value: unknown
+  unit: string | null
+  raw_value: unknown
+  raw_unit: string | null
+  source: string
+  evidence: string | null
+  warning: string | null
+}
+
+export interface AiPartCandidateResult {
+  mode: 'create' | 'update'
+  part_id: string | null
+  category_id: string | null
+  category_name: string | null
+  manufacturer_id: string | null
+  manufacturer_name: string | null
+  base_unit: string | null
+  fields: AiFieldDiff[]
+  parameters: AiParameterPreview[]
+  duplicates: DuplicateCandidateView[]
+  sources: Record<string, unknown>[]
+  warnings: string[]
+  missing_fields: string[]
+  ai_model: string
+  ai_warnings: string[]
+}
+
+export interface AiExtractionCandidateView {
+  id: string
+  job_id: string
+  part_id: string
+  attachment_id: string | null
+  parameter_definition_id: string | null
+  parameter_key: string
+  parameter_label: string
+  raw_value: string | null
+  min_value: string | null
+  typ_value: string | null
+  max_value: string | null
+  raw_unit: string | null
+  normalized_value: string | null
+  normalized_unit: string | null
+  value_kind: 'single' | 'min' | 'typ' | 'max'
+  conditions: string | null
+  qualification: string | null
+  device_variant: string | null
+  variant_conflict: boolean
+  page: number | null
+  evidence: string | null
+  status: 'pending' | 'approved' | 'rejected' | 'applied'
+  review_note: string | null
+  reviewed_by: string | null
+  reviewed_at: string | null
+  applied_at: string | null
+}
+
+export interface AiExtractionCandidateUpdate {
+  status?: 'pending' | 'approved' | 'rejected'
+  normalized_value?: string | null
+  normalized_unit?: string | null
+  raw_unit?: string | null
+  value_kind?: 'single' | 'min' | 'typ' | 'max'
+  parameter_definition_id?: string | null
+  variant_confirmed?: boolean
+  review_note?: string | null
+}
+
+export interface AiSearchResponse {
+  job_id: string
+  query: string
+  target: 'parts' | 'projects' | 'shortage' | 'purchase_orders' | 'part_usage'
+  conditions: Record<string, unknown>
+  explanation: string | null
+  results: {
+    target: string
+    items: Record<string, unknown>[]
+    total: number
+    page: number
+    page_size: number
+    assumptions: string[]
+    resolved: Record<string, unknown>
+  }
+}
+
+export interface ComparisonCriterion {
+  key: string
+  min?: string | null
+  max?: string | null
+  unit?: string | null
+}
+
+export interface ComparisonValue {
+  value: string | boolean | null
+  unit: string | null
+  conditions: string | null
+  criteria_met: boolean | null
+}
+
+export interface ComparisonParameterRow {
+  key: string
+  label: string
+  data_type: string
+  unit_family: string | null
+  base_unit: string | null
+  comparable: boolean
+  reason: string | null
+  values: Record<string, ComparisonValue>
+}
+
+export interface ComparisonPart {
+  id: string
+  internal_code: string
+  name: string
+  mpn: string | null
+  manufacturer_id: string | null
+  manufacturer_name: string | null
+  package: string | null
+  category_id: string
+  category_name: string
+  base_unit: string
+  quantity_scale: number
+  status: string
+  available_stock: string
+  physical_stock: string
+  in_transit: string
+  stock_status: string
+  datasheet_links: {
+    id: string
+    title: string
+    kind: string
+    url: string | null
+    filename: string | null
+    doc_type: string | null
+    previewable: boolean
+  }[]
+  criteria_results: { key: string; label: string; met: boolean; reason: string | null }[]
+  meets_all_criteria: boolean
+}
+
+export interface ComparisonResult {
+  parts: ComparisonPart[]
+  parameters: ComparisonParameterRow[]
+  criteria: ComparisonCriterion[]
+  package: string | null
+  min_available: string | null
+  generated_at: string
+}
+
+export interface AiCompareSummaryResponse {
+  job_id: string
+  summary: string
+  key_differences: string[]
+  caveats: string[]
+  missing_information: string[]
+}
+
+export interface WebhookFilter {
+  category_id?: string | null
+  manufacturer_id?: string | null
+  part_id?: string | null
+  project_id?: string | null
+}
+
+export interface WebhookSubscriptionView {
+  id: string
+  name: string
+  url: string
+  event_types: string[]
+  filter: WebhookFilter
+  has_secret: boolean
+  timeout_seconds: number
+  max_attempts: number
+  retry_backoff_seconds: number
+  enabled: boolean
+  created_by: string | null
+  created_by_username: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface WebhookSubscriptionCreate {
+  name: string
+  url: string
+  event_types: string[]
+  filter?: WebhookFilter | null
+  secret?: string
+  timeout_seconds?: number
+  max_attempts?: number
+  retry_backoff_seconds?: number
+  enabled?: boolean
+}
+
+export interface WebhookSubscriptionUpdate {
+  name?: string
+  url?: string
+  event_types?: string[]
+  filter?: WebhookFilter | null
+  secret?: string
+  timeout_seconds?: number
+  max_attempts?: number
+  retry_backoff_seconds?: number
+  enabled?: boolean
+}
+
+export interface WebhookSubscriptionCreated extends WebhookSubscriptionView {
+  secret: string
+  warning: string
+}
+
+export interface WebhookSecretRotateResponse {
+  subscription: WebhookSubscriptionView
+  secret: string
+  warning: string
+}
+
+export interface WebhookEventTypeView {
+  name: string
+  description: string
+}
+
+export interface WebhookDeliveryView {
+  id: string
+  event_id: string
+  event_type: string
+  object_type: string
+  object_id: string
+  subscription_id: string
+  subscription_name: string
+  status: string
+  attempt_count: number
+  last_status_code: number | null
+  last_error: string | null
+  next_attempt_at: string | null
+  last_attempt_at: string | null
+  delivered_at: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface WebhookTestResult {
+  ok: boolean
+  status_code: number | null
+  error: string | null
+  latency_ms: number
+  event_id: string
+  delivery: WebhookDeliveryView
+}
+
+export interface McpStatusView {
+  enabled: boolean
+  environment_default_enabled: boolean
+  endpoint: string
+  transport: string
+  authentication: string
+  oauth_note: string
+  tools: { name: string; description: string; scope: string; read_only: boolean }[]
+  resources: { uri: string; name: string; description: string; scope: string }[]
+  prompts: { name: string; description: string }[]
+  limits: Record<string, unknown>
+  recent_audit: {
+    id: string
+    actor_id: string | null
+    action: string
+    target_id: string | null
+    result: string
+    summary: string | null
+    request_id: string | null
+    occurred_at: string
+  }[]
+}
+
+export interface AiPublicInfo {
+  provider: string
+  configured: boolean
+  enabled: boolean
+  available: boolean
+  capabilities: Record<string, boolean>
+  data_policy: string
+  limits: Record<string, unknown>
+  notes: string[]
 }

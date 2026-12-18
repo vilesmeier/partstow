@@ -12,7 +12,15 @@ from tests.test_migrations import run_alembic
 
 V02_HEAD = "f93d81d608cb"
 V1_HEAD = "b1e4f7a9c2d3"
+V11_HEAD = "d5f8a2c9e1b7"
 NEW_TABLES = {"api_tokens", "external_data_records"}
+V11_TABLES = {
+    "ai_jobs",
+    "ai_extraction_candidates",
+    "webhook_subscriptions",
+    "webhook_events",
+    "webhook_deliveries",
+}
 
 V02_SEED_SQL = """
 INSERT INTO users (id, username, display_name, status)
@@ -194,7 +202,7 @@ def test_v02_database_upgrades_to_v1_preserving_workflow_data(tmp_path: Path):
     assert initial.returncode == 0, initial.stderr
     seed_v02_sqlite(database_path)
 
-    upgraded = run_alembic(database_url, data_dir, "upgrade", "head")
+    upgraded = run_alembic(database_url, data_dir, "upgrade", V1_HEAD)
     assert upgraded.returncode == 0, upgraded.stderr
     verify_v1_upgrade(database_url)
 
@@ -225,9 +233,171 @@ def test_postgresql_v02_database_upgrades_to_v1_preserving_workflow_data(
         initial = run_alembic(target_uri, data_dir, "upgrade", V02_HEAD)
         assert initial.returncode == 0, initial.stderr
         seed_v02_postgres(target_uri)
-        upgraded = run_alembic(target_uri, data_dir, "upgrade", "head")
+        upgraded = run_alembic(target_uri, data_dir, "upgrade", V1_HEAD)
         assert upgraded.returncode == 0, upgraded.stderr
         verify_v1_upgrade(target_uri)
+    finally:
+        with psycopg.connect(postgres_uri, autocommit=True) as admin:
+            admin.execute(
+                "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+                "WHERE datname = %s AND pid <> pg_backend_pid()",
+                (database_name,),
+            )
+            admin.execute(f'DROP DATABASE IF EXISTS "{database_name}"')
+
+
+def verify_v11_upgrade(database_url: str, *, data_dir: Path) -> None:
+    engine = create_engine(database_url)
+    try:
+        tables = set(inspect(engine).get_table_names())
+        assert NEW_TABLES <= tables
+        assert V11_TABLES <= tables
+        indexes = {index["name"] for index in inspect(engine).get_indexes("ai_jobs")}
+        assert {"ix_ai_jobs_status_created", "ix_ai_jobs_actor_created"} <= indexes
+        delivery_indexes = {
+            index["name"] for index in inspect(engine).get_indexes("webhook_deliveries")
+        }
+        assert "ix_webhook_deliveries_status_next" in delivery_indexes
+        with engine.connect() as connection:
+            assert (
+                connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
+                == V11_HEAD
+            )
+            assert connection.execute(text("SELECT internal_code, name FROM parts")).all() == [
+                ("LEG-1", "Legacy Part")
+            ]
+            assert connection.execute(text("SELECT quantity FROM stock_items")).all() == [(10,)]
+            assert connection.execute(text("SELECT quantity FROM bom_items")).scalar_one() == 8
+            assert connection.execute(
+                text("SELECT quantity, disposition FROM receipt_items")
+            ).all() == [(4, "qualified")]
+            assert connection.execute(text("SELECT title FROM attachments")).all() == [
+                ("Legacy attachment",)
+            ]
+            assert connection.execute(text("SELECT count(*) FROM api_tokens")).scalar_one() == 1
+            assert (
+                connection.execute(text("SELECT count(*) FROM external_data_records")).scalar_one()
+                == 1
+            )
+            assert connection.execute(
+                text("SELECT value_json FROM app_settings WHERE key='timezone'")
+            ).scalar_one() in ('"Asia/Shanghai"', "'Asia/Shanghai'", "Asia/Shanghai")
+            # New v1.1 tables accept data on both database backends.
+            connection.execute(
+                text(
+                    "INSERT INTO ai_jobs (id, kind, status, provider, task, "
+                    "created_at, updated_at) "
+                    "VALUES ('41414141-4141-4141-4141-414141414141', 'part_candidate', "
+                    "'completed', 'openai_compatible', 'part_candidate', CURRENT_TIMESTAMP, "
+                    "CURRENT_TIMESTAMP)"
+                )
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO webhook_subscriptions (id, name, url, event_types_json, "
+                    "filter_json, secret_encrypted, timeout_seconds, max_attempts, "
+                    "retry_backoff_seconds, enabled, created_at, updated_at) VALUES "
+                    "('42424242-4242-4242-4242-424242424242', 'migration webhook', "
+                    "'https://example.com/hook', '[\"material.created\"]', '{}', 'encrypted', "
+                    "10, 5, 30, TRUE, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+                )
+            )
+            connection.commit()
+    finally:
+        engine.dispose()
+    assert data_dir.exists()
+
+
+def test_v1_database_upgrades_to_v1_1_preserving_data(tmp_path: Path):
+    data_dir = tmp_path / "data"
+    database_path = tmp_path / "v11.db"
+    database_url = f"sqlite:///{database_path}"
+    initial = run_alembic(database_url, data_dir, "upgrade", V02_HEAD)
+    assert initial.returncode == 0, initial.stderr
+    seed_v02_sqlite(database_path)
+    to_v1 = run_alembic(database_url, data_dir, "upgrade", V1_HEAD)
+    assert to_v1.returncode == 0, to_v1.stderr
+    with sqlite3.connect(database_path) as connection:
+        connection.execute(
+            "INSERT INTO api_tokens (id, user_id, name, token_hash, token_prefix, scopes_json, "
+            "created_at, updated_at) VALUES ('31313131-3131-3131-3131-313131313131', "
+            "'11111111-1111-1111-1111-111111111111', 'migration token', "
+            "'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', "
+            "'pst_migratio', '[\"materials:read\"]', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+        )
+        connection.execute(
+            "INSERT INTO external_data_records (id, part_id, provider, external_id, queried_at, "
+            "applied_at, action, applied_fields_json, created_at, updated_at) VALUES "
+            "('32323232-3232-3232-3232-323232323232', "
+            "'33333333-3333-3333-3333-333333333333', 'digikey', '311-10.0KHRCT-ND', "
+            "CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 'update', '[\"mpn\"]', CURRENT_TIMESTAMP, "
+            "CURRENT_TIMESTAMP)"
+        )
+        connection.commit()
+    upgraded = run_alembic(database_url, data_dir, "upgrade", "head")
+    assert upgraded.returncode == 0, upgraded.stderr
+    verify_v11_upgrade(database_url, data_dir=data_dir)
+    downgraded = run_alembic(database_url, data_dir, "downgrade", V1_HEAD)
+    assert downgraded.returncode == 0, downgraded.stderr
+    engine = create_engine(database_url)
+    try:
+        with engine.connect() as connection:
+            assert (
+                connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
+                == V1_HEAD
+            )
+            tables = set(inspect(engine).get_table_names())
+            assert not (V11_TABLES & tables)
+            assert connection.execute(text("SELECT count(*) FROM parts")).scalar_one() == 1
+    finally:
+        engine.dispose()
+
+
+def test_postgresql_v1_database_upgrades_to_v1_1_preserving_data(
+    database_backend: str, postgres_uri: str | None, tmp_path: Path
+):
+    if database_backend != "postgres":
+        pytest.skip("PostgreSQL migration test runs in the --db=postgres matrix")
+    assert postgres_uri is not None
+    database_name = "partstow_v11_migration_" + uuid4().hex[:12]
+    with psycopg.connect(postgres_uri, autocommit=True) as admin:
+        admin.execute(f'CREATE DATABASE "{database_name}"')
+    target_uri = postgres_uri.replace("/postgres?", f"/{database_name}?")
+    data_dir = tmp_path / "pg-data"
+    try:
+        initial = run_alembic(target_uri, data_dir, "upgrade", V02_HEAD)
+        assert initial.returncode == 0, initial.stderr
+        seed_v02_postgres(target_uri)
+        to_v1 = run_alembic(target_uri, data_dir, "upgrade", V1_HEAD)
+        assert to_v1.returncode == 0, to_v1.stderr
+        with psycopg.connect(target_uri) as connection:
+            connection.execute(
+                "INSERT INTO api_tokens (id, user_id, name, token_hash, token_prefix, "
+                "scopes_json, created_at, updated_at) VALUES "
+                "('31313131-3131-3131-3131-313131313131', "
+                "'11111111-1111-1111-1111-111111111111', 'migration token', "
+                "'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', "
+                "'pst_migratio', '[\"materials:read\"]', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+            )
+            connection.execute(
+                "INSERT INTO external_data_records (id, part_id, provider, external_id, "
+                "queried_at, applied_at, action, applied_fields_json, created_at, updated_at) "
+                "VALUES ('32323232-3232-3232-3232-323232323232', "
+                "'33333333-3333-3333-3333-333333333333', 'digikey', '311-10.0KHRCT-ND', "
+                "CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 'update', '[\"mpn\"]', CURRENT_TIMESTAMP, "
+                "CURRENT_TIMESTAMP)"
+            )
+            connection.commit()
+        upgraded = run_alembic(target_uri, data_dir, "upgrade", "head")
+        assert upgraded.returncode == 0, upgraded.stderr
+        verify_v11_upgrade(target_uri, data_dir=data_dir)
+        downgraded = run_alembic(target_uri, data_dir, "downgrade", V1_HEAD)
+        assert downgraded.returncode == 0, downgraded.stderr
+        with psycopg.connect(target_uri) as connection:
+            assert connection.execute("SELECT version_num FROM alembic_version").fetchone() == (
+                V1_HEAD,
+            )
+            assert connection.execute("SELECT count(*) FROM parts").fetchone() == (1,)
     finally:
         with psycopg.connect(postgres_uri, autocommit=True) as admin:
             admin.execute(

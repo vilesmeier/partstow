@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
+from app.modules.ai.router import router as ai_router
 from app.modules.attachment.router import (
     download_router as attachment_download_router,
 )
@@ -24,6 +25,7 @@ from app.modules.category.router import (
 from app.modules.category.router import (
     write_router as category_write_router,
 )
+from app.modules.comparison.router import router as comparison_router
 from app.modules.external.router import (
     admin_router as external_admin_router,
 )
@@ -53,6 +55,7 @@ from app.modules.material.router import (
     supplier_write,
     tag_read,
 )
+from app.modules.mcp.router import router as mcp_router
 from app.modules.project.router import (
     bom_read,
     bom_version_purchase_write,
@@ -75,6 +78,7 @@ from app.modules.system.router import (
 from app.modules.system.router import (
     public_router as system_public_router,
 )
+from app.modules.webhook.router import router as webhook_router
 
 api_router = APIRouter(prefix="/api/v1")
 
@@ -116,5 +120,9 @@ for router in (
     purchase_order_read,
     purchase_order_write,
     report_router,
+    ai_router,
+    comparison_router,
+    webhook_router,
+    mcp_router,
 ):
     api_router.include_router(router)

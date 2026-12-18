@@ -76,6 +76,11 @@ TABLES = [
     "app_settings",
     "api_tokens",
     "external_data_records",
+    "ai_jobs",
+    "ai_extraction_candidates",
+    "webhook_subscriptions",
+    "webhook_events",
+    "webhook_deliveries",
     "import_jobs",
     "audit_logs",
 ]
@@ -463,7 +468,7 @@ def main() -> int:
     target_counts = count_tables(target_settings)
     checks: dict[str, bool] = {}
     checks["row_counts_match"] = source_counts == target_counts
-    checks["schema_revision_recorded"] = manifest.get("schema_revision") == "b1e4f7a9c2d3"
+    checks["schema_revision_recorded"] = manifest.get("schema_revision") == "d5f8a2c9e1b7"
     checks["app_version_recorded"] = manifest.get("app_version") == __version__
 
     app = create_app(target_settings)

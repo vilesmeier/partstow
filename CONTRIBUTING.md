@@ -1,10 +1,10 @@
 # Contributing to PartStow
 
-感谢参与 PartStow 的开发。当前开发树处于 V1.0.0 Stable（P2）开发验收阶段，尚未正式发布；真实供应商 API 凭据、Docker 实机、镜像扫描与安全审计等发布门禁见 [验收报告](docs/acceptance-v1.0.0.md)。许可证确定前，请勿将未授权代码作为可公开再分发的组件。
+感谢参与 PartStow 的开发。当前开发树处于 V1.1.0 Intelligence & Connectivity 开发验收阶段（基于 tag `v1.0.0`），已按用户授权提交并推送，未打 tag/正式发布；真实供应商/AI Provider 凭据、Docker 实机、目标 MCP 客户端/Authelia 兼容性、镜像扫描与安全审计等门禁见 [V1.1.0 验收报告](docs/acceptance-v1.1.0.md)。许可证确定前，请勿将未授权代码作为可公开再分发的组件。
 
 ## 开始之前
 
-阅读 [AGENTS.md](AGENTS.md)、[PRD](docs/PRD.md)、[FEATURES](docs/FEATURES.md)、[ROADMAP](docs/ROADMAP.md)、[ARCHITECTURE](docs/ARCHITECTURE.md)、[V1.0.0 实现状态](docs/implementation-status.md)、[V1.0.0 验收报告](docs/acceptance-v1.0.0.md) 与 [开发指南](docs/development.md)。
+阅读 [AGENTS.md](AGENTS.md)、[PRD](docs/PRD.md)、[V1.1.0 需求](docs/PartStow-v1.1.0-Requirements.md)、[FEATURES](docs/FEATURES.md)、[ROADMAP](docs/ROADMAP.md)、[ARCHITECTURE](docs/ARCHITECTURE.md)、[V1.1.0 实现状态](docs/implementation-status-v1.1.0.md)、[V1.1.0 验收报告](docs/acceptance-v1.1.0.md) 与 [开发指南](docs/development.md)。
 
 ## Issue 与 Pull Request
 
@@ -20,4 +20,4 @@
 
 ## 合并及发布
 
-通过当前版本验收、代码审查与相关 CI 后才合并；生产发布按 [版本路线图](docs/ROADMAP.md) 的门禁完成，经维护者批准。未经确认的 P3 功能不纳入 V1.0.0；未经维护者授权不创建 release tag、不推送、不发布镜像。
+通过当前版本验收、代码审查与相关 CI 后才合并；生产发布按 [版本路线图](docs/ROADMAP.md) 的门禁完成，经维护者批准。未经确认的 v1.1 需求范围外功能不纳入；当前开发树未经维护者授权不提交、不推送、不创建 release tag、不发布镜像。

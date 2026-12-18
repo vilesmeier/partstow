@@ -21,10 +21,15 @@ from app.core.middleware import (
     RequestContextMiddleware,
     SecurityHeadersMiddleware,
 )
+from app.modules.ai.service import AiService
+from app.modules.ai.worker import AiJobWorker
 from app.modules.auth.oidc import OidcService
 from app.modules.auth.service import AuthService
 from app.modules.auth.token_service import ApiTokenService
 from app.modules.external.service import ExternalService
+from app.modules.mcp.server import McpAsgiProxy, build_mcp_runtime
+from app.modules.webhook.service import WebhookService
+from app.modules.webhook.worker import WebhookWorker
 
 logger = logging.getLogger("partstow.app")
 
@@ -37,6 +42,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     token_service = ApiTokenService(database)
     oidc_service = OidcService(database, settings, auth_service)
     external_service = ExternalService(database, settings)
+    ai_service = AiService(database, settings)
+    webhook_service = WebhookService(database, settings)
+    ai_worker = AiJobWorker(ai_service, settings)
+    webhook_worker = WebhookWorker(database, settings, webhook_service)
+    mcp_proxy = McpAsgiProxy()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -44,10 +54,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "application_started",
             extra={"version": __version__, "database": database.dialect_name},
         )
-        try:
-            yield
-        finally:
-            database.dispose()
+        runtime = build_mcp_runtime(
+            database=database, settings=settings, token_service=token_service
+        )
+        mcp_proxy.set_target(runtime.asgi_app)
+        app.state.mcp_runtime = runtime
+        async with runtime.server.session_manager.run():
+            webhook_worker.start()
+            if settings.ai_configured:
+                ai_worker.start()
+            try:
+                yield
+            finally:
+                ai_worker.stop()
+                webhook_worker.stop()
+                mcp_proxy.set_target(None)
+                database.dispose()
 
     app = FastAPI(
         title="PartStow API",
@@ -65,6 +87,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.token_service = token_service
     app.state.oidc_service = oidc_service
     app.state.external_service = external_service
+    app.state.ai_service = ai_service
+    app.state.webhook_service = webhook_service
+    app.state.ai_worker = ai_worker
+    app.state.webhook_worker = webhook_worker
+    app.state.mcp_runtime = None
 
     register_exception_handlers(app)
     app.add_middleware(SecurityHeadersMiddleware)
@@ -78,6 +105,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             trusted_hosts=list(settings.trusted_proxies_list),
         )
     app.include_router(api_router)
+    from starlette.routing import Route
+
+    for mcp_path in ("/mcp", "/mcp/"):
+        app.router.routes.append(Route(mcp_path, endpoint=mcp_proxy, include_in_schema=False))
     install_openapi(app)
 
     _configure_frontend(app, settings)

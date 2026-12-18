@@ -45,6 +45,13 @@ a matching scope such as `materials:read`, `inventory:write`, or
 * The external material API is optional. Provider errors are sanitized and
   never expose credentials; local material, inventory, BOM, purchase, and data
   operations remain available when providers are unavailable.
+* AI features are optional and require server-managed AI provider credentials;
+  users confirm what data is sent, AI output is schema-validated, and all part
+  writes still go through existing business services. The MCP endpoint is a
+  separate `/mcp` Streamable HTTP entry that uses API Token Bearer
+  authentication and exposes read-only tools, resources, and prompts.
+* Outbound webhooks use a transactional outbox, HMAC-SHA256 signatures, and
+  asynchronous retries. Subscription secrets are write-only through the API.
 """
 
 API_TAGS: list[dict[str, str]] = [
@@ -61,6 +68,18 @@ API_TAGS: list[dict[str, str]] = [
     {"name": "purchase", "description": "Purchase requests, orders, and receipts"},
     {"name": "search", "description": "Global search and dashboard"},
     {"name": "external", "description": "External material providers and candidates"},
+    {
+        "name": "ai",
+        "description": (
+            "Optional AI provider, part candidates, datasheet extraction, search and comparison"
+        ),
+    },
+    {"name": "comparison", "description": "Deterministic part comparison"},
+    {
+        "name": "webhooks",
+        "description": "Outbound webhook subscriptions, delivery history and test delivery",
+    },
+    {"name": "mcp", "description": "Read-only MCP service administration and audit"},
 ]
 
 PUBLIC_PATHS = {

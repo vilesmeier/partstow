@@ -16,6 +16,7 @@ import { RouterLink, useRoute, useRouter } from 'vue-router'
 
 import { categoriesApi, directoryApi, externalApi, partsApi } from '@/api/endpoints'
 import type {
+  AiPartCandidateResult,
   DuplicateCandidateView,
   ExternalCandidate,
   ManufacturerView,
@@ -31,6 +32,7 @@ import ErrorAlert from '@/components/ErrorAlert.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import ExternalCandidateSearch from '@/components/external/ExternalCandidateSearch.vue'
+import AiPartCandidatePanel from '@/components/part/AiPartCandidatePanel.vue'
 import { useMetaStore } from '@/stores/meta'
 import { apiErrorCode } from '@/utils/errors'
 import { formatDateTime } from '@/utils/format'
@@ -92,6 +94,8 @@ const externalFieldSelection = reactive({
   manufacturer: true,
 })
 const externalApplyMessage = ref('')
+const aiSourceJobId = ref<string | null>(null)
+const aiAppliedFields = ref<string[]>([])
 
 const isArchived = computed(() => original.value?.status === 'archived')
 const isRevisionConflict = computed(
@@ -340,6 +344,90 @@ function collectAppliedExternalFields(): string[] {
     }
   }
   return [...new Set(result)]
+}
+
+async function onAiApply(payload: {
+  jobId: string
+  result: AiPartCandidateResult
+  fields: string[]
+  parameterKeys: string[]
+}): Promise<void> {
+  const selected = new Set(payload.fields)
+  const result = payload.result
+  const fieldValues = new Map(result.fields.map((item) => [item.field, item.candidate_value]))
+  const applied: string[] = []
+  if (selected.has('category') && result.category_id) {
+    if (form.category_id !== result.category_id) {
+      form.category_id = result.category_id
+      await loadParameterDefs(result.category_id)
+    }
+    applied.push('category')
+  }
+  if (selected.has('name') && fieldValues.get('name')) {
+    form.name = String(fieldValues.get('name'))
+    applied.push('name')
+  }
+  if (selected.has('mpn') && fieldValues.get('mpn')) {
+    form.mpn = String(fieldValues.get('mpn'))
+    applied.push('mpn')
+  }
+  if (selected.has('manufacturer') && result.manufacturer_id) {
+    form.manufacturer_id = result.manufacturer_id
+    applied.push('manufacturer')
+  }
+  if (selected.has('package') && fieldValues.get('package') !== null) {
+    form.package = String(fieldValues.get('package') ?? '')
+    applied.push('package')
+  }
+  if (selected.has('description') && fieldValues.get('description') !== null) {
+    form.description = String(fieldValues.get('description') ?? '')
+    applied.push('description')
+  }
+  if (selected.has('tags') && Array.isArray(fieldValues.get('tags'))) {
+    form.tags = (fieldValues.get('tags') as unknown[]).map(String)
+    applied.push('tags')
+  }
+  if (selected.has('base_unit') && fieldValues.get('base_unit')) {
+    form.base_unit = String(fieldValues.get('base_unit'))
+    applied.push('base_unit')
+  }
+  for (const key of payload.parameterKeys) {
+    const candidate = result.parameters.find(
+      (item) => item.key === key && item.matched && item.definition_id,
+    )
+    if (!candidate || candidate.value === null || candidate.value === undefined) continue
+    const definition = parameterDefs.value.find((item) => item.id === candidate.definition_id)
+    if (!definition) continue
+    const entry = paramEntry(definition.id)
+    if (definition.data_type === 'boolean') {
+      entry.value = candidate.value === true || candidate.value === 'true' ? 'true' : 'false'
+    } else {
+      entry.value = String(candidate.value)
+    }
+    if (definition.data_type === 'number') {
+      entry.unit = candidate.unit ?? definition.base_unit ?? null
+    }
+    applied.push(`parameters:${candidate.key}`)
+  }
+  aiSourceJobId.value = payload.jobId
+  aiAppliedFields.value = [...new Set(applied)]
+  message.success(
+    applied.length
+      ? `已填入 ${applied.length} 项 AI 候选；请核对后保存，提交时会记录 AI 来源。`
+      : '没有可填入的候选项。',
+  )
+  if (
+    selected.has('manufacturer') &&
+    !result.manufacturer_id &&
+    result.manufacturer_name
+  ) {
+    message.warning(
+      `本地制造商目录中没有“${result.manufacturer_name}”，不会自动创建，请手工选择或先创建制造商。`,
+    )
+  }
+  if (aiSourceJobId.value && result.duplicates.length) {
+    message.warning('AI 候选发现可能的重复物料，请确认不会重复建档。')
+  }
 }
 
 function goBack(): void {
@@ -597,6 +685,10 @@ async function save(): Promise<void> {
   if (parameters === null) return
 
   const tags = [...new Set(form.tags.map((tag) => tag.trim()).filter(Boolean))]
+  const aiSource =
+    aiSourceJobId.value && aiAppliedFields.value.length
+      ? { job_id: aiSourceJobId.value, applied_fields: [...aiAppliedFields.value] }
+      : null
   const common = {
     name: form.name.trim(),
     category_id: form.category_id,
@@ -616,13 +708,22 @@ async function save(): Promise<void> {
   try {
     let saved: PartDetail
     if (isEdit.value) {
-      const payload: PartUpdate = { revision: revision.value, ...common }
+      const payload: PartUpdate = {
+        revision: revision.value,
+        ...common,
+        ...(aiSource ? { ai_source: aiSource } : {}),
+      }
       saved = await partsApi.update(partId.value, payload)
       message.success('物料已保存')
     } else {
-      const payload: PartCreate = { ...common, internal_code: form.internal_code.trim() || null }
+      const payload: PartCreate = {
+        ...common,
+        internal_code: form.internal_code.trim() || null,
+        ...(aiSource ? { ai_source: aiSource } : {}),
+      }
       const appliedFields = collectAppliedExternalFields()
       if (
+        !aiSource &&
         externalCandidate.value?.snapshot_id &&
         appliedFields.length > 0
       ) {
@@ -687,6 +788,13 @@ onMounted(async () => {
       <NAlert v-if="isArchived" type="warning" :bordered="false">
         该物料已归档，需先恢复后才能编辑。
       </NAlert>
+
+      <AiPartCandidatePanel
+        :part-id="isEdit ? partId : null"
+        :category-id="form.category_id"
+        :initial-mpn="form.mpn"
+        @apply="onAiApply"
+      />
 
       <div v-if="!isEdit" class="ps-card">
         <div class="ps-section-title">

@@ -1,10 +1,10 @@
 # PartStow — 系统架构设计
 
-版本：V1.0（架构建议草案）　日期：2026-12-18
+版本：V1.1（架构建议草案，含 v1.1.0 增量）　日期：2026-12-18
 
 关联：[产品需求文档](PRD.md) · [功能清单](FEATURES.md)
 
-本方案以已确认产品约束和正式项目名称 PartStow 为基线，包括不实现采购单价、金额、币种和成本记录，暂不实现条形码、二维码及扫码标签。V0.1.0 已按本架构实现基础后端、前端、迁移与测试；V0.2.0 在开发树中增加项目、版本化 BOM、缺料、采购需求/订单/收货、项目领用、替代料、附件安全预览和业务导出；V1.0.0 开发树增加外部物料 Provider 适配层、人工确认与来源追溯、API Token/Scope、OpenAPI/Swagger 契约和运维验证脚本。实现决策见 [ADR-0002](decisions/ADR-0002-v0.1.0-implementation.md)、[ADR-0003](decisions/ADR-0003-v0.2.0-workflow.md)、[ADR-0004](decisions/ADR-0004-external-material-providers.md) 与 [ADR-0005](decisions/ADR-0005-api-tokens-and-scopes.md)。真实 Authelia 4.39.28 已在 V0.1.0 历史阶段验证登录/退出/映射；Docker 镜像与反向代理组合尚未在该开发环境完成实机验证，真实 DigiKey 凭据也尚未提供。
+本方案以已确认产品约束和正式项目名称 PartStow 为基线，包括不实现采购单价、金额、币种和成本记录，暂不实现条形码、二维码及扫码标签。V0.1.0 已按本架构实现基础后端、前端、迁移与测试；V0.2.0 在开发树中增加项目、版本化 BOM、缺料、采购需求/订单/收货、项目领用、替代料、附件安全预览和业务导出；V1.0.0 开发树增加外部物料 Provider 适配层、人工确认与来源追溯、API Token/Scope、OpenAPI/Swagger 契约和运维验证脚本；V1.1.0 开发树增加可选 AI 适配与人工确认候选流程、本地 PDF 文本层解析、自然语言受控查询、确定性器件比较、只读 MCP Server 与事务型 Outbox Webhook。实现决策见 [ADR-0002](decisions/ADR-0002-v0.1.0-implementation.md)、[ADR-0003](decisions/ADR-0003-v0.2.0-workflow.md)、[ADR-0004](decisions/ADR-0004-external-material-providers.md)、[ADR-0005](decisions/ADR-0005-api-tokens-and-scopes.md)、[ADR-0006](decisions/ADR-0006-ai-intelligence.md) 与 [ADR-0007](decisions/ADR-0007-mcp-and-webhooks.md)。真实 Authelia 4.39.28 已在 V0.1.0 历史阶段验证登录/退出/映射；Docker 镜像与反向代理组合尚未在该开发环境完成实机验证，真实 DigiKey 凭据与真实 AI Provider 凭据也尚未提供。
 
 ## 1. 架构决策
 
@@ -141,7 +141,7 @@ erDiagram
 
 建议主键使用稳定 UUID（公共 API 字符串）；独立维护可读的内部物料、项目、库位编号。统一 UTC 时间、界面按设置时区显示。历史业务引用对象优先归档而非硬删除。
 
-> V1.0.0 实际落地的 schema 以 Alembic head `b1e4f7a9c2d3` 为准（从 V0.2.0 head `f93d81d608cb` 升级，V0.1.0 head 为 `372e7769954c`）。V0.1.0 已将 `parts.quantity_scale`、`mpn_normalized`、参数模板的 `scale/min_value/max_value` 等字段加入，并创建 `user_sessions`、`oidc_states`、`app_settings`、`code_sequences` 等基础设施表；V0.2.0 新增 `projects`、`boms`、`bom_versions`、`bom_items`、`purchase_requests`、`purchase_orders`、`purchase_items`、`purchase_allocations`、`receipts`、`receipt_items`，扩展 `alternative_parts` 与 `stock_movements`（`project_id`、`bom_version_id`、`receipt_item_id`），并允许 `import_jobs.type='bom'`。V1.0.0 新增 `api_tokens`、`external_data_records` 及 `parts.status`、`stock_movements.occurred_at` 索引。供应商凭据只从环境变量/密钥文件读取，**没有** `api_credentials` 明文凭据表；Provider 非敏感配置和最近状态保存在 `app_settings`。最终字段以迁移和模型代码为准。
+> V1.1.0 实际落地的 schema 以 Alembic head `d5f8a2c9e1b7` 为准（V1.1.0 从 V1.0.0 head `b1e4f7a9c2d3` 升级；V0.2.0 head `f93d81d608cb`，V0.1.0 head 为 `372e7769954c`）。V0.1.0 已将 `parts.quantity_scale`、`mpn_normalized`、参数模板的 `scale/min_value/max_value` 等字段加入，并创建 `user_sessions`、`oidc_states`、`app_settings`、`code_sequences` 等基础设施表；V0.2.0 新增 `projects`、`boms`、`bom_versions`、`bom_items`、`purchase_requests`、`purchase_orders`、`purchase_items`、`purchase_allocations`、`receipts`、`receipt_items`，扩展 `alternative_parts` 与 `stock_movements`（`project_id`、`bom_version_id`、`receipt_item_id`），并允许 `import_jobs.type='bom'`。V1.0.0 新增 `api_tokens`、`external_data_records` 及 `parts.status`、`stock_movements.occurred_at` 索引；V1.1.0 新增 `ai_jobs`、`ai_extraction_candidates`、`webhook_subscriptions`、`webhook_events`、`webhook_deliveries`。供应商/AI 凭据只从环境变量/受保护文件读取，**没有** `api_credentials` 明文凭据表；Provider/AI 非敏感配置、MCP 开关和最近状态保存在 `app_settings`（Webhook 签名密钥加密保存）。最终字段以迁移和模型代码为准。
 
 | 表 | 主要字段（略去通用 created_at / updated_at） | 约束 |
 |---|---|---|
@@ -266,7 +266,7 @@ sequenceDiagram
 
 ```text
 partstow/
-├── backend/                   # 后端，V1.0.0 开发树
+├── backend/                   # 后端，V1.1.0 开发树
 │   ├── app/
 │   │   ├── core/
 │   │   ├── api/v1/
@@ -279,13 +279,17 @@ partstow/
 │   │   │   ├── import_export/
 │   │   │   ├── auth/          # 会话、OIDC、RBAC、API Token
 │   │   │   ├── external/      # Provider、DigiKey、候选/对比/应用/来源
+│   │   │   ├── ai/            # AI Provider、任务、Datasheet、候选、搜索
+│   │   │   ├── comparison/    # 确定性器件比较
+│   │   │   ├── mcp/           # 只读 MCP Server 与管理状态
+│   │   │   ├── webhook/       # 订阅、Outbox、投递 Worker
 │   │   │   ├── system/        # 设置、状态、备份
 │   │   │   └── report/        # 搜索与仪表盘
 │   │   └── infrastructure/
 │   ├── migrations/
 │   ├── scripts/               # QA 性能基准与备份恢复演练脚本
 │   └── tests/
-├── frontend/                  # 前端，V1.0.0 开发树
+├── frontend/                  # 前端，V1.1.0 开发树
 │   ├── src/
 │   │   ├── api/
 │   │   ├── components/
@@ -343,3 +347,34 @@ partstow/
 | 功能范围失控 | P0–P2 基线固定，P3 独立确认，不加入价格扫码模块 |
 
 建议实现顺序：仓库和 CI → 数据模型/迁移 → 认证角色 → 物料及参数 → 库位/库存事务 → 导入与搜索 → BOM → 采购收货 → 外部 API → 发布验收。每个阶段形成真实可运行纵向切片。
+
+## 11. V1.1.0 增量架构（Intelligence & Connectivity）
+
+### 11.1 模块与调用边界
+
+- `ai/`：AI Provider 适配层（OpenAI-compatible Chat Completions）、配置/连接测试、异步任务队列、Datasheet PDF 文本层提取、结构化候选、受控自然语言查询和可选比较摘要。AI 只返回经 Pydantic Schema 校验的候选或查询条件；物料写入继续调用 `PartService`，参数模板与分类只读。
+- `comparison/`：确定性器件比较服务，复用 `PartService`、附件服务、单位转换与 AI 已确认候选的测试条件；不依赖 AI 也可使用。
+- `mcp/`：基于官方 Python MCP SDK 的 Streamable HTTP Server，只注册只读 Tools、结构化 Resources 与科研工作流 Prompts。工具执行时通过应用服务读取真实业务数据；不在 MCP 层直接执行 SQL，也不注册任何写入工具。
+- `webhook/`：订阅管理、事务型 Outbox 事件、投递 Worker 与 HMAC 签名。业务服务在**原业务事务内**调用 `publish_event`；HTTP 投递在事务提交后由后台线程执行，失败可重试，业务事务不等待外部接收端。
+- 现有服务仅增加事件发射、AI 来源校验与少量内部钩子（例如 PartService 的来源记录、库存阈值状态转换）；v1.0.0 的库存、BOM、采购与权限规则保持单一实现。
+
+### 11.2 数据模型（迁移 `d5f8a2c9e1b7`）
+
+- `ai_jobs`：任务类型、状态、Provider/模型、操作者、输入/结果、错误、Token 用量与时间戳；输入/结果有大小限制，保留期可配置。
+- `ai_extraction_candidates`：Datasheet 参数候选，保留定义映射、min/typ/max、原始/规范化值、条件、资格、变体冲突、页码、证据与审核/应用状态。候选不自动写入物料。
+- `webhook_subscriptions`：URL、事件、过滤条件、加密后的签名密钥、超时、重试与启用状态。
+- `webhook_events`：事件信封（`event_id`、`event_type`、`schema_version`、`occurred_at`、对象、数据、request id）。
+- `webhook_deliveries`：订阅与事件的唯一投递记录、尝试次数、HTTP 状态、失败原因、下次重试时间与锁；唯一约束防止重复创建订阅读取，Worker 通过条件更新认领。
+
+### 11.3 安全与外部集成边界
+
+- AI 凭据只来自服务端环境/受保护文件；MCP 使用现有 API Token 的 `Authorization: Bearer`，不实现或宣称完整 OAuth discovery；Webhook 密钥用应用密钥派生密钥加密存储，仅创建/轮换响应返回一次。
+- AI 输入（查询、Datasheet、供应商返回、用户描述）均作为不可信数据放入提示词；不执行其中的指令，不允许模型访问数据库/文件/命令。模型输出必须通过 Schema 校验，未知字段/字段类型错误直接拒绝。
+- MCP 每次请求与每次 Tool/Resource 调用重新校验 Token、当前用户状态、角色权限与 Scope；默认关闭，支持请求体/分页/限流/并发限制，调用写审计 `mcp.tool_call` / `mcp.resource_read`。
+- Webhook 默认只允许 http/https 公网地址和受控端口，解析后拒绝私有/回环/保留地址，不跟随重定向；内网目标必须显式配置 `PARTSTOW_WEBHOOK_ALLOWED_HOSTS`。投递使用至少一次语义，以 `event_id` 供接收端去重。
+- 后台 Workers 是受控应用内线程，不引入 Redis 或消息队列；外部服务故障不阻塞本地核心业务。
+
+### 11.4 部署与任务生命周期
+
+- 仍为单应用容器（可选 PostgreSQL）。应用启动时，MCP Session Manager、Webhook Worker 与（配置了 AI 时）AI Worker 启动；应用关闭时停止 Worker 并释放数据库。应用重启后，Outbox 中待投递/过期锁定记录和 AI 未完成任务可被重新认领。
+- 所有新配置可关闭：AI（默认关闭且依赖服务端凭据）、MCP（默认关闭，可由管理员在运行时启停）、Webhook（订阅默认启用但无订阅时不产生事件/投递）。关闭新增模块后，v1.0.0 的本地核心流程不依赖任何外部服务。

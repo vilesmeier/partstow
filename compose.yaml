@@ -1,7 +1,7 @@
 services:
   partstow:
     build: .
-    image: partstow:1.0.0
+    image: partstow:1.1.0
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true

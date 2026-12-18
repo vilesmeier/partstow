@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "partstow"
-version = "1.0.0"
+version = "1.1.0"
 description = "Lightweight self-hosted electronics parts, inventory, and BOM manager"
 requires-python = ">=3.12,<3.14"
 dependencies = [
@@ -12,10 +12,12 @@ dependencies = [
     "argon2-cffi==25.1.0",
     "fastapi==0.168.2",
     "httpx==0.29.0",
+    "mcp==1.30.0",
     "openpyxl==3.1.5",
     "psycopg[binary]==3.3.10",
     "pydantic==2.14.4",
     "pydantic-settings==2.16.4",
+    "pypdf==7.4.1",
     "PyJWT[crypto]==2.15.1",
     "python-multipart==0.0.36",
     "SQLAlchemy==2.1.10",

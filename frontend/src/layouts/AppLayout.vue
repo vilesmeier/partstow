@@ -29,6 +29,8 @@ const passwordDialogOpen = ref(false)
 const NAV_ITEMS = [
   { key: 'dashboard', label: '仪表盘', path: '/' },
   { key: 'parts', label: '物料', path: '/parts' },
+  { key: 'ai-search', label: 'AI 搜索', path: '/ai-search' },
+  { key: 'compare', label: '器件比较', path: '/compare' },
   { key: 'categories', label: '分类', path: '/categories' },
   { key: 'directory', label: '制造商与供应商', path: '/directory' },
   { key: 'locations', label: '库位', path: '/locations' },

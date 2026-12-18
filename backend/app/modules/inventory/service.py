@@ -37,6 +37,7 @@ from app.models import (
     StockMovement,
 )
 from app.modules.audit.service import record_audit
+from app.modules.inventory.domain import stock_status
 from app.modules.inventory.schemas import (
     AdjustRequest,
     AdjustResponse,
@@ -55,6 +56,7 @@ from app.modules.inventory.schemas import (
     TransferRequest,
     TransferResponse,
 )
+from app.modules.webhook.events import event_is_subscribed, publish_event
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -948,6 +950,105 @@ class InventoryService:
             for unit, bucket in sorted(totals.items())
         ]
 
+    # ------------------------------------------------------------------ webhook helpers
+    @staticmethod
+    def _low_stock_state(session: Session, part: Part) -> tuple[int, bool]:
+        available, _physical = part_stock_quantities(session, [part.id]).get(part.id, (0, 0))
+        low = stock_status(available, part.min_stock) == "low_stock"
+        return available, low
+
+    def _low_stock_before(self, session: Session, part: Part) -> tuple[int, bool] | None:
+        context = {
+            "part_id": part.id,
+            "category_id": part.category_id,
+            "manufacturer_id": part.manufacturer_id,
+        }
+        if not (
+            event_is_subscribed(session, "inventory.low_stock", context=context)
+            or event_is_subscribed(session, "inventory.stock_recovered", context=context)
+        ):
+            return None
+        return self._low_stock_state(session, part)
+
+    def _finish_low_stock(
+        self,
+        session: Session,
+        ctx: ServiceContext,
+        part: Part,
+        before: tuple[int, bool] | None,
+    ) -> None:
+        if before is None:
+            return
+        after = self._low_stock_state(session, part)
+        if before[1] == after[1]:
+            return
+        event_type = "inventory.low_stock" if after[1] else "inventory.stock_recovered"
+        publish_event(
+            session,
+            event_type=event_type,
+            object_type="part",
+            object_id=part.id,
+            data={
+                "part_id": part.id,
+                "internal_code": part.internal_code,
+                "name": part.name,
+                "available_before": format_scaled(before[0], part.quantity_scale),
+                "available_after": format_scaled(after[0], part.quantity_scale),
+                "min_stock": (
+                    format_scaled(part.min_stock, part.quantity_scale)
+                    if part.min_stock is not None
+                    else None
+                ),
+                "base_unit": part.base_unit,
+                "quantity_scale": part.quantity_scale,
+            },
+            context={
+                "part_id": part.id,
+                "category_id": part.category_id,
+                "manufacturer_id": part.manufacturer_id,
+            },
+            request_id=ctx.request_id,
+            enabled=self.db.settings.webhook_enabled,
+        )
+
+    def _publish_inventory_movement(
+        self,
+        session: Session,
+        ctx: ServiceContext,
+        *,
+        event_type: str,
+        part: Part,
+        stock_item: StockItem,
+        movement: StockMovement,
+        quantity: int,
+        extra: dict[str, Any] | None = None,
+    ) -> None:
+        publish_event(
+            session,
+            event_type=event_type,
+            object_type="stock_movement",
+            object_id=movement.id,
+            data={
+                "part_id": part.id,
+                "internal_code": part.internal_code,
+                "stock_item_id": stock_item.id,
+                "lot_id": stock_item.lot_id,
+                "location_id": stock_item.location_id,
+                "quantity": format_scaled(quantity, part.quantity_scale),
+                "base_unit": part.base_unit,
+                "quantity_scale": part.quantity_scale,
+                "movement_id": movement.id,
+                **(extra or {}),
+            },
+            context={
+                "part_id": part.id,
+                "category_id": part.category_id,
+                "manufacturer_id": part.manufacturer_id,
+            },
+            request_id=ctx.request_id,
+            enabled=self.db.settings.webhook_enabled,
+        )
+
     # ------------------------------------------------------------------ receive
     def receive(
         self,
@@ -984,6 +1085,7 @@ class InventoryService:
             raise NotFoundError("Part not found", code="part_not_found")
         if part.status != "active":
             raise ConflictError("part_not_active", "Stock can only be received into an active part")
+        low_before = self._low_stock_before(session, part)
         location = session.get(Location, payload.location_id)
         if location is None:
             raise NotFoundError("Location not found", code="location_not_found")
@@ -1090,6 +1192,17 @@ class InventoryService:
         stock_item_id = stock_item.id
         movement_id = movement.id
         lot_id = lot.id
+        self._publish_inventory_movement(
+            session,
+            ctx,
+            event_type="inventory.received",
+            part=part,
+            stock_item=stock_item,
+            movement=movement,
+            quantity=quantity,
+            extra={"lot_code": lot.lot_code, "source": "receive"},
+        )
+        self._finish_low_stock(session, ctx, part, low_before)
         session.expire_all()
         refreshed_item = session.get(StockItem, stock_item_id)
         refreshed_lot = session.get(StockLot, lot_id)
@@ -1131,6 +1244,7 @@ class InventoryService:
             raise NotFoundError("Stock item not found", code="stock_item_not_found")
         part = item.lot.part
         quantity = _parse_quantity(part, payload.quantity, "quantity", must_be_positive=True)
+        low_before = self._low_stock_before(session, part)
         if payload.bom_version_id is not None and payload.project_id is None:
             raise DomainValidationError(
                 "project_id is required when bom_version_id is supplied",
@@ -1215,6 +1329,20 @@ class InventoryService:
         _flush(session)
         stock_item_id = item.id
         movement_id = movement.id
+        self._publish_inventory_movement(
+            session,
+            ctx,
+            event_type="inventory.issued",
+            part=part,
+            stock_item=item,
+            movement=movement,
+            quantity=quantity,
+            extra={
+                "project_id": payload.project_id,
+                "bom_version_id": payload.bom_version_id,
+            },
+        )
+        self._finish_low_stock(session, ctx, part, low_before)
         session.expire_all()
         refreshed_item = session.get(StockItem, stock_item_id)
         refreshed_movement = session.get(StockMovement, movement_id)
@@ -1252,6 +1380,7 @@ class InventoryService:
         if source is None:
             raise NotFoundError("Stock item not found", code="stock_item_not_found")
         part = source.lot.part
+        low_before = self._low_stock_before(session, part)
         target_location = session.get(Location, payload.location_id)
         if target_location is None:
             raise NotFoundError("Target location not found", code="location_not_found")
@@ -1341,6 +1470,7 @@ class InventoryService:
         _flush(session)
         movement_ids = [movement.id for movement in movements]
         source_id = source.id
+        self._finish_low_stock(session, ctx, part, low_before)
         session.expire_all()
         refreshed_source = session.get(StockItem, source_id)
         refreshed_target = session.get(StockItem, target_id)
@@ -1436,6 +1566,7 @@ class InventoryService:
         if item is None:
             raise NotFoundError("Stock item not found", code="stock_item_not_found")
         part = item.lot.part
+        low_before = self._low_stock_before(session, part)
         if item.location.status != "active":
             raise ConflictError(
                 "location_disabled", "Stock in a disabled location cannot be adjusted"
@@ -1535,6 +1666,7 @@ class InventoryService:
         _flush(session)
         stock_item_id = current_item.id
         movement_id = movement.id
+        self._finish_low_stock(session, ctx, part, low_before)
         session.expire_all()
         refreshed_item = session.get(StockItem, stock_item_id)
         refreshed_movement = session.get(StockMovement, movement_id)
@@ -1612,6 +1744,14 @@ class InventoryService:
         reason = payload.reason.strip()
         if not reason:
             raise DomainValidationError("reason must not be empty")
+        low_before_by_part: dict[str, tuple[Part, tuple[int, bool] | None]] = {}
+        for item in originals:
+            part = item.stock_item.lot.part
+            if part.id not in low_before_by_part:
+                low_before_by_part[part.id] = (
+                    part,
+                    self._low_stock_before(session, part),
+                )
         new_movements: list[StockMovement] = []
         for item in originals:
             stock_item = item.stock_item
@@ -1696,6 +1836,8 @@ class InventoryService:
             },
         )
         _flush(session)
+        for part, low_before in low_before_by_part.values():
+            self._finish_low_stock(session, ctx, part, low_before)
         movement_ids = [movement.id for movement in new_movements]
         session.expire_all()
         refreshed = [session.get(StockMovement, mid) for mid in movement_ids]

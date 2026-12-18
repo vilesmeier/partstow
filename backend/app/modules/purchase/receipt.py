@@ -23,6 +23,7 @@ from app.modules.audit.service import record_audit
 from app.modules.inventory.schemas import ReceiveRequest
 from app.modules.inventory.service import InventoryService
 from app.modules.material.service import _clean_required_text, _clean_text, _flush
+from app.modules.purchase.events import publish_purchase_order_event
 from app.modules.purchase.schemas import (
     PurchaseReceiptCreate,
     PurchaseReceiptResult,
@@ -321,6 +322,30 @@ class PurchaseReceiptService:
                 },
             },
         )
+        if accepted_totals:
+            publish_purchase_order_event(
+                session,
+                ctx,
+                event_type="purchase.received",
+                order=order,
+                enabled=self.db.settings.webhook_enabled,
+                extra={
+                    "receipt_id": receipt_id,
+                    "accepted_quantity": {
+                        key: format_scaled(value, scales.get(key, 0))
+                        for key, value in accepted_totals.items()
+                    },
+                },
+            )
+            if order.state == "received":
+                publish_purchase_order_event(
+                    session,
+                    ctx,
+                    event_type="purchase.closed",
+                    order=order,
+                    enabled=self.db.settings.webhook_enabled,
+                    extra={"reason": "received", "receipt_id": receipt_id},
+                )
         _flush(session)
         order = load_order(session, order_id)
         assert order is not None

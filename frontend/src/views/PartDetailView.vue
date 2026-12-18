@@ -15,6 +15,7 @@ import PageHeader from '@/components/PageHeader.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import AlternativePartsPanel from '@/components/part/AlternativePartsPanel.vue'
 import AttachmentPanel from '@/components/part/AttachmentPanel.vue'
+import DatasheetAiPanel from '@/components/part/DatasheetAiPanel.vue'
 import SupplierPartsPanel from '@/components/part/SupplierPartsPanel.vue'
 import ExternalCandidateSearch from '@/components/external/ExternalCandidateSearch.vue'
 import ExternalCompareModal from '@/components/external/ExternalCompareModal.vue'
@@ -117,6 +118,10 @@ function onExternalApplied(updated: PartDetail): void {
   compareOpen.value = false
 }
 
+function onDatasheetApplied(updated: PartDetail): void {
+  part.value = updated
+}
+
 function onLinksUpdated(): void {
   attachmentRefreshKey.value += 1
 }
@@ -201,6 +206,13 @@ onMounted(() => {
           @click="router.push({ name: 'part-edit', params: { id: part.id } })"
         >
           编辑
+        </NButton>
+        <NButton
+          v-if="part"
+          size="small"
+          @click="router.push({ name: 'compare', query: { parts: part.id } })"
+        >
+          加入比较
         </NButton>
         <NButton
           v-if="canEdit && part && part.status !== 'archived'"
@@ -348,6 +360,13 @@ onMounted(() => {
         </div>
         <div v-else class="ps-empty">该分类及其上级分类未定义参数模板</div>
       </div>
+
+      <DatasheetAiPanel
+        v-if="canEdit"
+        :part-id="part.id"
+        :revision="part.revision"
+        @applied="onDatasheetApplied"
+      />
 
       <div class="ps-card">
         <div class="ps-section-title">

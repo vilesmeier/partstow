@@ -755,3 +755,156 @@ export const externalApi = {
   createPart: (payload: ExternalPartCreateRequest) =>
     request<ExternalApplyResponse>('/external/parts', { method: 'POST', json: payload }),
 }
+
+// ---------------------------------------------------------------- v1.1 AI, comparison, webhooks, MCP
+export const aiApi = {
+  config: () => request<import('./types').AiProviderInfo>('/ai/config'),
+  info: () => request<import('./types').AiPublicInfo>('/ai/info'),
+  updateConfig: (payload: import('./types').AiProviderConfigUpdate) =>
+    request<import('./types').AiProviderInfo>('/ai/config', { method: 'PATCH', json: payload }),
+  testConnection: () =>
+    request<import('./types').AiConnectionTestResult>('/ai/config/test', { method: 'POST' }),
+  jobs: (params: { page?: number; page_size?: number; kind?: string; status?: string } = {}) =>
+    request<Page<import('./types').AiJobView>>('/ai/jobs', {
+      query: q({
+        page: params.page,
+        page_size: params.page_size,
+        kind: params.kind,
+        status: params.status,
+      }),
+    }),
+  job: (jobId: string) => request<import('./types').AiJobDetail>(`/ai/jobs/${jobId}`),
+  createPartCandidate: (payload: {
+    mpn?: string | null
+    supplier_sku?: string | null
+    description?: string | null
+    datasheet_attachment_id?: string | null
+    part_id?: string | null
+    category_id?: string | null
+    instructions?: string | null
+    confirm_send: boolean
+  }) =>
+    request<import('./types').AiJobView>('/ai/part-candidates', {
+      method: 'POST',
+      json: payload,
+    }),
+  parseDatasheet: (payload: {
+    part_id: string
+    attachment_id: string
+    instructions?: string | null
+    confirm_send: boolean
+  }) =>
+    request<import('./types').AiJobView>('/ai/datasheets/parse', {
+      method: 'POST',
+      json: payload,
+    }),
+  extractions: (params: {
+    page?: number
+    page_size?: number
+    part_id?: string
+    job_id?: string
+    status?: string
+  } = {}) =>
+    request<Page<import('./types').AiExtractionCandidateView>>('/ai/extractions', {
+      query: q({
+        page: params.page,
+        page_size: params.page_size,
+        part_id: params.part_id,
+        job_id: params.job_id,
+        status: params.status,
+      }),
+    }),
+  updateExtraction: (candidateId: string, payload: import('./types').AiExtractionCandidateUpdate) =>
+    request<import('./types').AiExtractionCandidateView>(`/ai/extractions/${candidateId}`, {
+      method: 'PATCH',
+      json: payload,
+    }),
+  applyExtractions: (payload: { part_id: string; candidate_ids: string[]; revision: number }) =>
+    request<import('./types').PartDetail>('/ai/extractions/apply', {
+      method: 'POST',
+      json: payload,
+    }),
+  search: (payload: { query: string; confirm_send: boolean; limit?: number }) =>
+    request<import('./types').AiSearchResponse>('/ai/search', { method: 'POST', json: payload }),
+  compareSummary: (payload: {
+    part_ids: string[]
+    parameter_keys?: string[] | null
+    criteria?: import('./types').ComparisonCriterion[]
+    package?: string | null
+    min_available?: string | null
+    confirm_send: boolean
+  }) =>
+    request<import('./types').AiCompareSummaryResponse>('/ai/compare-summary', {
+      method: 'POST',
+      json: payload,
+    }),
+}
+
+export const comparisonApi = {
+  parts: (payload: {
+    part_ids: string[]
+    parameter_keys?: string[] | null
+    criteria?: import('./types').ComparisonCriterion[]
+    package?: string | null
+    min_available?: string | null
+  }) =>
+    request<import('./types').ComparisonResult>('/compare/parts', {
+      method: 'POST',
+      json: payload,
+    }),
+}
+
+export const webhooksApi = {
+  events: () => request<import('./types').WebhookEventTypeView[]>('/webhooks/events'),
+  list: () => request<import('./types').WebhookSubscriptionView[]>('/webhooks/subscriptions'),
+  create: (payload: import('./types').WebhookSubscriptionCreate) =>
+    request<import('./types').WebhookSubscriptionCreated>('/webhooks/subscriptions', {
+      method: 'POST',
+      json: payload,
+    }),
+  update: (subscriptionId: string, payload: import('./types').WebhookSubscriptionUpdate) =>
+    request<import('./types').WebhookSubscriptionView>(`/webhooks/subscriptions/${subscriptionId}`, {
+      method: 'PATCH',
+      json: payload,
+    }),
+  remove: (subscriptionId: string) =>
+    request<void>(`/webhooks/subscriptions/${subscriptionId}`, { method: 'DELETE' }),
+  rotateSecret: (subscriptionId: string) =>
+    request<import('./types').WebhookSecretRotateResponse>(
+      `/webhooks/subscriptions/${subscriptionId}/rotate-secret`,
+      { method: 'POST' },
+    ),
+  test: (subscriptionId: string) =>
+    request<import('./types').WebhookTestResult>(`/webhooks/subscriptions/${subscriptionId}/test`, {
+      method: 'POST',
+    }),
+  deliveries: (params: {
+    page?: number
+    page_size?: number
+    subscription_id?: string
+    status?: string
+    event_type?: string
+  } = {}) =>
+    request<Page<import('./types').WebhookDeliveryView>>('/webhooks/deliveries', {
+      query: q({
+        page: params.page,
+        page_size: params.page_size,
+        subscription_id: params.subscription_id,
+        status: params.status,
+        event_type: params.event_type,
+      }),
+    }),
+  retryDelivery: (deliveryId: string) =>
+    request<import('./types').WebhookDeliveryView>(`/webhooks/deliveries/${deliveryId}/retry`, {
+      method: 'POST',
+    }),
+}
+
+export const mcpApi = {
+  status: () => request<import('./types').McpStatusView>('/mcp/status'),
+  update: (enabled: boolean) =>
+    request<import('./types').McpStatusView>('/mcp/settings', {
+      method: 'PATCH',
+      json: { enabled },
+    }),
+}

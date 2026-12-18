@@ -108,6 +108,8 @@ partstow admin create admin
 
 - `timezone`：展示时区，同时由 `/api/v1/meta` 提供给前端。
 - `oidc_group_role_mappings`：OIDC group 名称到 `Admin` / `Editor` / `Operator` / `Viewer` 的显式映射。
+- `ai_provider_config`：AI 全局启用状态、任务模型覆盖和数据处理策略（非凭据）；由“系统管理 → AI 配置”维护。
+- `mcp_server_config`：MCP 服务运行时启停；默认继承 `PARTSTOW_MCP_ENABLED`，管理员可在“系统管理 → MCP 服务”覆盖。
 
 ## 5. PostgreSQL 与备份工具
 
@@ -166,3 +168,58 @@ cd backend
 API Token 的创建、Scope、过期和撤销通过 `/api/v1/api-tokens` 与页面管理，不需要新增环境变量。Token 仅保存摘要；会话 Cookie 签名密钥仍由 `PARTSTOW_SECRET_KEY`/`_FILE` 管理。Token 管理与 Scope 设计见 [ADR-0005](decisions/ADR-0005-api-tokens-and-scopes.md) 与 [api.md](api.md)。
 
 参见 [security.md](security.md)、[deployment.md](deployment.md) 与 [backup.md](backup.md)。
+
+## 8. AI Provider（v1.1.0，可选）
+
+AI 默认关闭；未配置/关闭时所有 AI 功能返回明确错误，本地核心业务不受影响。API Base、API Key 和模型只从服务端环境或受保护文件读取，不写入数据库/日志/前端。管理员可在“系统管理 → AI 配置”查看脱敏状态、连接测试、启用状态、任务模型路由和数据处理策略；用户发送前会看到数据处理策略并确认。运行时的 `ai_provider_config` 覆盖默认启用状态/任务模型/策略，不覆盖凭据。
+
+| 变量 | 默认值 | 说明 |
+|---|---|---|
+| `PARTSTOW_AI_ENABLED` | `false` | AI 默认启用状态；管理员可通过运行时设置覆盖（凭据仍需服务端配置） |
+| `PARTSTOW_AI_API_BASE` | 无 | OpenAI-compatible Chat Completions API 根地址（绝对 http/https URL，通常以 `/v1` 结尾；如完整以 `/chat/completions` 结尾也支持） |
+| `PARTSTOW_AI_API_KEY` | 无 | API Key；与 `_FILE` 互斥；本地 Ollama 等无需认证的服务可留空 |
+| `PARTSTOW_AI_API_KEY_FILE` | 无 | 从受保护文件读取 API Key |
+| `PARTSTOW_AI_MODEL` | 无 | 默认模型名；未配置则 AI 视为未配置 |
+| `PARTSTOW_AI_MODEL_PART_CANDIDATE` | 无 | 智能建档任务模型（否则默认模型） |
+| `PARTSTOW_AI_MODEL_EXTRACTION` | 无 | Datasheet 解析任务模型 |
+| `PARTSTOW_AI_MODEL_SEARCH` | 无 | 自然语言搜索任务模型 |
+| `PARTSTOW_AI_MODEL_COMPARISON` | 无 | 比较摘要任务模型 |
+| `PARTSTOW_AI_CONNECT_TIMEOUT_SECONDS` | `5` | 连接超时（>0 且 ≤60） |
+| `PARTSTOW_AI_REQUEST_TIMEOUT_SECONDS` | `60` | 单次模型请求超时（>0 且 ≤300） |
+| `PARTSTOW_AI_MAX_RETRIES` | `1` | 可重试错误（超时/网络/429/5xx）最大重试次数（0–3） |
+| `PARTSTOW_AI_RETRY_BACKOFF_SECONDS` | `0.5` | 指数退避基础秒数（0–10） |
+| `PARTSTOW_AI_MAX_RETRIES_WAIT_SECONDS` | `10` | 单次重试最大等待（0–60） |
+| `PARTSTOW_AI_MAX_CONCURRENCY` | `2` | 单进程并发模型请求上限（1–8） |
+| `PARTSTOW_AI_MAX_INPUT_CHARS` | `60000` | 输入字符上限（1000–300000） |
+| `PARTSTOW_AI_MAX_OUTPUT_TOKENS` | `2000` | 单次输出 Token 上限（100–16000） |
+| `PARTSTOW_AI_MAX_PDF_PAGES` | `50` | Datasheet 读取页数上限（1–500） |
+| `PARTSTOW_AI_MAX_PDF_BYTES` | `20971520` | Datasheet 文件大小上限（默认 20 MiB） |
+| `PARTSTOW_AI_JOB_RETENTION_DAYS` | `90` | AI 任务/候选保留期（1–3650）；已应用证据/来源记录保留策略见安全文档 |
+| `PARTSTOW_AI_DATA_POLICY` | 内置说明 | 展示给用户的数据处理策略默认文本；管理员可在运行时覆盖（最长 2000 字符） |
+
+AI 凭据/Base/Model 的组合校验：API Base 必须合法；若 API Key 与 `_FILE` 同时提供会拒绝启动。AI 使用服务端 admin 配置的外部 URL，不做 Webhook 那样的目标白名单；部署者应确保服务端只能访问获准的 Provider 网络。
+
+## 9. MCP（v1.1.0，可选）
+
+| 变量 | 默认值 | 说明 |
+|---|---|---|
+| `PARTSTOW_MCP_ENABLED` | `false` | 默认是否启用 MCP；管理员可在系统管理覆盖（`mcp_server_config`） |
+| `PARTSTOW_MCP_RATE_LIMIT_PER_MINUTE` | `120` | 每 Token/分钟请求上限（1–6000） |
+| `PARTSTOW_MCP_MAX_CONCURRENCY` | `4` | 并发请求上限（1–64） |
+| `PARTSTOW_MCP_MAX_REQUEST_BODY_BYTES` | `1048576` | 请求体上限（1 KiB–16 MiB） |
+
+MCP 端点 `/mcp`（同时接受 `/mcp/`）；认证使用现有 API Token `Authorization: Bearer`，不使用环境变量凭据。所需 Scope 见 [api.md](api.md) 与系统管理状态接口。当前不是完整 OAuth，详见 [security.md](security.md) 与 ADR-0007。
+
+## 10. Webhook（v1.1.0，可选）
+
+| 变量 | 默认值 | 说明 |
+|---|---|---|
+| `PARTSTOW_WEBHOOK_ENABLED` | `true` | 启用 Webhook 事件发射/Worker；设为 false 时不会创建/投递事件；订阅管理仍可见但需重启使环境值生效 |
+| `PARTSTOW_WEBHOOK_POLL_INTERVAL_SECONDS` | `2` | Worker 轮询间隔（0.2–60 秒） |
+| `PARTSTOW_WEBHOOK_ALLOWED_HOSTS` | 空 | 逗号/空白分隔的明确允许内网主机名（解析为私有/回环等地址时绕过私网拒绝；不是开放全部私网） |
+| `PARTSTOW_WEBHOOK_ALLOWED_PORTS` | `80,443,8080,8443` | 允许的目标端口集合（1–65535） |
+| `PARTSTOW_WEBHOOK_RETENTION_DAYS` | `30` | 已完成/失败事件与投递历史保留期（1–3650）；Worker 定期清理 |
+
+每个订阅还可配置 URL、事件、分类/制造商/物料/项目过滤、签名密钥、1–60 秒超时、1–20 次最大尝试次数、0–3600 秒初始退避和启用状态。签名密钥加密密钥由 `PARTSTOW_SECRET_KEY`/`_FILE` 派生；**更换应用密钥后需重新设置/轮换全部既有订阅密钥**。SSRF 校验在创建、更新、测试和每次投递时执行；内网 ntfy 等目标必须同时满足允许主机与端口配置。运行时不提供 Webhook 全局开关的管理 API，需通过环境变量重启生效。
+
+参见 [security.md](security.md)、[api.md](api.md)、[deployment.md](deployment.md) 与 [ADR-0007](decisions/ADR-0007-mcp-and-webhooks.md)。

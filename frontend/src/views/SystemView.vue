@@ -24,12 +24,24 @@ import ErrorAlert from '@/components/ErrorAlert.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import ApiTokensPanel from '@/components/system/ApiTokensPanel.vue'
+import AiSettingsPanel from '@/components/system/AiSettingsPanel.vue'
 import ExternalProviderSettings from '@/components/system/ExternalProviderSettings.vue'
+import McpSettingsPanel from '@/components/system/McpSettingsPanel.vue'
+import WebhookSettingsPanel from '@/components/system/WebhookSettingsPanel.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useMetaStore } from '@/stores/meta'
 import { formatDateTime, formatFileSize, roleLabel } from '@/utils/format'
 
-type SystemTab = 'status' | 'settings' | 'users' | 'audit' | 'external' | 'tokens'
+type SystemTab =
+  | 'status'
+  | 'settings'
+  | 'users'
+  | 'audit'
+  | 'external'
+  | 'ai'
+  | 'mcp'
+  | 'webhooks'
+  | 'tokens'
 
 const auth = useAuthStore()
 const meta = useMetaStore()
@@ -756,6 +768,18 @@ onMounted(() => {
 
         <NTabPane name="external" tab="外部 API">
           <ExternalProviderSettings />
+        </NTabPane>
+
+        <NTabPane name="ai" tab="AI 配置">
+          <AiSettingsPanel />
+        </NTabPane>
+
+        <NTabPane name="mcp" tab="MCP 服务">
+          <McpSettingsPanel />
+        </NTabPane>
+
+        <NTabPane name="webhooks" tab="Webhook">
+          <WebhookSettingsPanel />
         </NTabPane>
 
         <NTabPane name="tokens" tab="API 令牌">

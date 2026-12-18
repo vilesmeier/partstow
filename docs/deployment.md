@@ -1,6 +1,6 @@
 # PartStow — 部署与运行
 
-> 状态：V1.0.0 Stable 已在开发树实现，Dockerfile、SQLite Compose 与 PostgreSQL Compose 配置已更新为 `partstow:1.0.0` 本地标签。当前开发环境无法访问 Docker 守护进程，**镜像构建与容器启动尚未实际验证**；正式镜像也尚未发布。`compose.yaml` 与 `compose.postgres.yaml` 已通过 `docker compose config -q`（使用临时环境变量）。真实 Authelia 4.39.28 验证属于 V0.1.0 历史记录，本版本未重跑；OpenResty/1Panel 与 Docker 的组合拓扑未联调；真实供应商 API 凭据也未提供。以下命令是交付配置的使用说明，首次部署必须在目标主机上实测并把结果记录到发布记录中。
+> 状态：V1.1.0 Intelligence & Connectivity 开发树已实现（基于 tag `v1.0.0`），Dockerfile、SQLite Compose 与 PostgreSQL Compose 配置已更新为 `partstow:1.1.0` 本地标签；已按用户授权提交并推送，未创建 tag；**镜像构建与容器启动尚未实际验证，正式镜像未发布**。当前开发环境无法访问 Docker 守护进程；`compose.yaml` 与 `compose.postgres.yaml` 此前通过 `docker compose config -q`（使用临时环境变量），V1.1.0 改动后需在目标环境复核。真实 Authelia 4.39.28、目标 MCP 客户端、真实供应商/AI Provider 凭据未在本版本实测。以下命令是交付配置的使用说明，首次部署必须在目标主机上实测并把结果记录到发布记录中。
 
 ## 1. 交付形态
 
@@ -12,6 +12,7 @@
 - 健康检查路径：`/api/v1/health/live`、`/api/v1/health/ready`。
 - 容器端口：8080。
 - 外部物料 Provider 是可选功能；启用 DigiKey 需要在 `.env`/部署 Secret 中提供 `PARTSTOW_DIGIKEY_CLIENT_ID` 与服务端凭据（或 `_FILE`），并允许容器访问 `https://api.digikey.com`。未配置时应用启动与本地功能完全不受影响；不要在 Compose 文件或镜像中硬编码凭据。
+- AI 是可选功能：默认关闭；需要在服务端 `.env`/Secret 提供 OpenAI-compatible `PARTSTOW_AI_API_BASE`、`PARTSTOW_AI_MODEL` 和（需要时）`PARTSTOW_AI_API_KEY`/`_FILE`，再由管理员启用。需要允许容器出站访问配置的 AI Provider；未配置/关闭时本地核心不受影响。`/mcp` 默认关闭，使用现有 API Token 自定义 Bearer；Webhook 为可选出站，需要目标接收端网络可达；新配置项详见 [configuration.md](configuration.md)。
 - 容器以非 root 用户运行，Compose 增加 `no-new-privileges` 和 `cap_drop: ALL`；健康检查与入口迁移保持默认。API Token 和外部来源记录存于数据库，会随备份一起保留/恢复；不需要额外环境变量。
 
 ## 2. SQLite Compose 部署
@@ -138,12 +139,13 @@ server {
 
 ## 7. 升级与回滚
 
-1. 先读取新版本 CHANGELOG 与 migration 摘要。V0.1.0 到 V0.2.0 的 schema head 从 `372e7769954c` 升级到 `f93d81d608cb`；V0.2.0 到 V1.0.0 从 `f93d81d608cb` 升级到 `b1e4f7a9c2d3`，新增 `api_tokens`、`external_data_records` 表及 `parts.status`、`stock_movements.occurred_at` 索引。迁移保留用户、角色、OIDC 身份关联、物料、参数、库位、批次、结存、流水、项目/BOM 历史版本、采购需求/订单/收货、附件和系统设置；不会要求删除已有数据库。
+1. 先读取新版本 CHANGELOG 与 migration 摘要。V0.1.0 到 V0.2.0 的 schema head 从 `372e7769954c` 升级到 `f93d81d608cb`；V0.2.0 到 V1.0.0 从 `f93d81d608cb` 升级到 `b1e4f7a9c2d3`；V1.0.0 到 V1.1.0 从 `b1e4f7a9c2d3` 升级到 `d5f8a2c9e1b7`，新增 AI 任务/参数候选和 Webhook 订阅/事件/投递表及索引。迁移保留用户、角色、OIDC 身份关联、物料、参数、库位、批次、结存、流水、项目/BOM 历史版本、采购需求/订单/收货、附件、API Token、外部来源记录和系统设置；不会要求删除已有数据库。V1.1.0 在 v1.0.0 之上仅新增表/索引，不改变既有列语义。
 2. 停止写入（最佳方式是停止应用容器），按 [backup.md](backup.md) 生成并校验备份，并把备份文件复制出容器或卷。
 3. 记录当前镜像/版本、数据库类型和 schema revision。
 4. 拉取/构建固定版本镜像并启动；入口自动迁移。不要在多个应用进程同时运行 migration。若已在 GitHub 创建 `v*` Release，可由 `.github/workflows/docker-publish.yml` 构建并推送 `ghcr.io/<owner>/<repo>:<tag>`；该流水线尚未在真实 Release 上验证，未发布时仍可本地构建。
 5. 验证 health、登录、物料/库存查询和一个受控的写入流程。
-6. 若启动或数据校验失败，停止写入并按备份恢复到上一版本；跨版本备份恢复须确认版本兼容性，当前恢复 CLI 要求备份 `app_version` 与当前软件一致。V0.1.0/V0.2.0 的备份应由对应版本软件恢复后再升级，不能用 V1.0.0 软件直接恢复旧版本备份。
+6. 如启用了 AI/MCP/Webhook，验证管理员配置页、AI 连接测试（需要真实凭据）、MCP 使用 API Token 的只读调用、Webhook 测试投递与投递历史；并在关闭新增模块时回归核心业务。
+7. 若启动或数据校验失败，停止写入并按备份恢复到上一版本；跨版本备份恢复须确认版本兼容性，当前恢复 CLI 要求备份 `app_version` 与当前软件一致。V0.1.0/V0.2.0/V1.0.0 的备份应由对应版本软件恢复后再升级，不能用 V1.1.0 软件直接恢复旧版本备份。
 
 ## 8. 当前环境未验证项
 
@@ -153,5 +155,7 @@ server {
 - 真实 Authelia 4.39.28 的登录、退出、映射与拒绝路径已在 V0.1.0 历史阶段验证；本版本未重跑，OpenResty/1Panel 与 Docker 的组合拓扑尚未联调。
 - PostgreSQL 模式下 `pg_dump`/`pg_restore`：自动化测试使用 pgserver 提供的 16.2 客户端已验证备份恢复；生产目标服务器版本兼容性仍需核对，镜像安装的 `postgresql-client` 版本以构建基础镜像为准。
 - 真实供应商 API（DigiKey）凭据验收未执行；外部 Provider 的缓存/限流为单进程内存实现，多 worker 部署需评估供应商条款与共享限流方案。
+- 真实 AI Provider 凭据/模型服务、目标 MCP 客户端兼容性、真实 Authelia/Webhook 接收端、生产出站网络策略未验证；MCP 使用自定义 Bearer，不是完整 OAuth；AI OCR/视觉未实现。
+- V1.1.0 新迁移的 Docker 空库启动与 v1.0.0 数据卷升级尚未在 Docker 实机执行；SQLite/PostgreSQL 进程测试已覆盖非空 v1.0.0 数据升级。
 
 配置见 [configuration.md](configuration.md)，备份见 [backup.md](backup.md)，安全见 [security.md](security.md)。

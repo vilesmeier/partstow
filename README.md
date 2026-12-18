@@ -6,7 +6,18 @@ A lightweight, self-hosted parts inventory, BOM, and procurement management syst
 
 PartStow 是面向电子硬件研发、电力电子、嵌入式系统及小型科研团队的轻量级、自托管物料管理系统。目标是把技术参数、物料库存、项目 BOM、缺料分析、采购和收货入库联系起来，而不引入完整 ERP 的复杂性。
 
-> **当前状态：V1.0.0 Stable（P2）已按维护者授权提交、推送并创建/推送 tag `v1.0.0`；未发布 Docker 镜像或 Release 产物。** 外部物料 Provider 适配层、DigiKey 适配器（真实凭据联网验收待提供授权）、外部候选人工确认/来源追溯、API Token 与 Scope、系统管理页、双库迁移、性能基准与 SQLite/PostgreSQL 完整恢复演练已落地；P0/P1 回归通过。Docker 镜像构建/容器启动尚未在当前环境实机验证（Docker 守护进程不可用，CI 已配置），真实 Authelia 未在本版本重跑，许可证仍待确定；外部验证门禁未关闭前不发布镜像、不创建 Release。范围与验收以 [PRD](docs/PRD.md)、[FEATURES](docs/FEATURES.md)、[ROADMAP](docs/ROADMAP.md)、[实现状态](docs/implementation-status.md)、[V1.0.0 验收报告](docs/acceptance-v1.0.0.md) 与 [发布说明](RELEASE_NOTES_v1.0.0.md) 为准。
+> **当前状态：V1.1.0 Intelligence & Connectivity 开发树已实现（版本号 1.1.0，基于 tag `v1.0.0`）；已按用户授权提交并推送；未创建 tag，Docker 镜像/Release 未发布。** 在 v1.0.0 基础上新增可选 AI 智能建档与 Datasheet 候选审核、自然语言受控查询、确定性器件比较、只读 MCP Server（官方 Python SDK、Streamable HTTP）和事务型 Webhook。真实 AI Provider 凭据未提供，AI 仅完成适配器/契约测试；真实 DigiKey 凭据、Docker 构建/容器、真实 Authelia 与目标 MCP 客户端兼容性、镜像扫描和安全审计仍未在目标环境验证。范围、验收和已知问题以 [V1.1.0 需求](docs/PartStow-v1.1.0-Requirements.md)、[V1.1.0 实现状态](docs/implementation-status-v1.1.0.md)、[V1.1.0 验收报告](docs/acceptance-v1.1.0.md) 与 [V1.1.0 发布说明](RELEASE_NOTES_v1.1.0.md) 为准；历史 v1.0.0 记录见 [V1.0.0 验收报告](docs/acceptance-v1.0.0.md)。
+
+## V1.1.0 新增能力
+
+- **MCP Server（只读）**：`/mcp` Streamable HTTP，使用现有 API Token 的自定义 Bearer 与 Scope/RBAC/审计；17 个只读 Tools、5 个 Resources 模板和 5 个科研工作流 Prompts；默认关闭，可运行时启停；不提供写工具、任意 SQL、文件或命令访问。
+- **Webhook**：系统管理中的订阅管理、事件筛选、HMAC-SHA256 签名、数据库 Outbox、异步 Worker、有限指数退避、手工重发、投递历史和测试投递；支持物料、库存/低库存阈值、BOM 发布和采购生命周期事件；SSRF 协议/端口/地址/重定向防护与受控内网白名单。
+- **AI 智能建档**：MPN/SKU/描述/Datasheet 输入，AI 生成分类、字段、参数和重复候选预览；逐字段/逐参数差异展示，人工确认后走现有物料创建/更新服务并记录 AI 来源。
+- **Datasheet 解析**：本地 PDF 文本层提取（不执行 PDF 脚本），AI 提取带页码/证据、min/typ/max、条件、资格和变体冲突标记的参数候选；需人工确认/编辑/拒绝后应用，未映射/未知单位/变体冲突不静默写入。
+- **自然语言搜索**：AI 只将查询解析为受控结构化条件，由现有物料/项目/BOM 缺料/采购/物料使用服务执行真实查询；拒绝未知字段、未知参数/单位和未授权目标，不接受 SQL。
+- **器件比较**：无需 AI 的确定性比较（参数定义/单位对齐、库存、测试条件、目标条件）；不同类型材料/缺失值/测试条件不一致明确标注；可选 AI 摘要基于计算结果生成。
+- **系统管理 UI**：AI 配置、MCP、Webhook 标签页；物料列表/详情/新建编辑页的 AI 与 Datasheet 审核入口；独立 AI 搜索和器件比较页面。
+- **质量与运维**：新 Alembic head `d5f8a2c9e1b7`；SQLite/PostgreSQL 全套测试与 v1.0.0 非空库升级；官方 MCP Python SDK 客户端端到端测试；AI Output Schema/单位规范化/提示注入边界/审核与来源记录测试；依赖锁定 `mcp==1.30.0`、`pypdf==7.4.1`。
 
 ## V0.1.0 基础能力
 

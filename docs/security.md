@@ -78,6 +78,8 @@
 - 已执行 Ruff 安全规则静态扫描（`ruff check backend/app --select S --ignore S101,S105,S110,S603`，排除项为既有内部不变式断言、命名误报或固定路径/受控参数的 `subprocess` 调用）；本地结果通过，并已加入 CI `security` job。该扫描不等于独立安全审计。
 - 真实 Authelia 4.39.28 的浏览器验证来自 V0.1.0 历史记录（测试 IdP 自动化仍在 V1.0.0 回归中）；本版本未重跑真实 Authelia，也未与 Docker/OpenResty/1Panel 等生产拓扑联调。
 - 真实 DigiKey API 凭据尚未提供，外部 Provider 的认证、真实字段映射、配额和数据使用条款尚未完成实网验收；当前 Provider 测试使用受控 HTTP 契约传输，不得据此标记 API-02 通过。
+- 真实 AI Provider 尚未提供合法授权凭据，AI 适配器/结构化契约/故障降级/单位与审核流程已自动化测试，但真实模型输出质量、供应商数据使用条款和真实 PDF/提示注入对抗未实网验收；不得据此标记 AI Provider 实测通过。
+- MCP 与 Authelia/商业 MCP 客户端的真实兼容性未验证；只验证了官方 MCP Python SDK 客户端。MCP 使用自定义 Bearer API Token，不是完整标准 OAuth Resource Server；不可宣称对仅支持 OAuth 发现的客户端开箱即用。真实 Webhook 接收端（如 ntfy）与生产反代/出站网络策略未联调。
 - 登录节流为单进程内存实现；多 worker 需要共享限流。
 - 外部 Provider 的响应缓存、快照、本机限流和 OAuth Token 缓存均为单进程内存实现；多 worker 需改为共享存储并重新评估供应商条款。快照/缓存不持久化原始载荷，但内存中会短期保存候选数据。
 - 全局 CSP 允许内联样式（Naive UI 需要）与 HTTPS 图片链接；已通过浏览器 E2E 验证 SPA 登录/工作流/新页面可运行，但未做独立 CSP 审计。Swagger UI 使用 CDN 资源的独立策略。
@@ -98,3 +100,34 @@
 - 生产反向代理正确传递 HTTPS 与可信主机信息，`PARTSTOW_TRUSTED_PROXIES` 与实际代理匹配，生产环境关闭调试。
 
 实现验证记录与未执行项见 [development.md](development.md)、[deployment.md](deployment.md) 和 [backup.md](backup.md)。
+
+## 9. V1.1.0 AI、MCP 与 Webhook 安全
+
+### 9.1 AI
+
+- 全局关闭（默认）和缺失服务端凭据均拒绝 AI 调用；关闭时核心物料/库存/BOM/采购不受影响。运行时启用状态可由管理员修改，凭据/API Base/模型只通过服务端环境变量或受保护文件读取，不进入数据库明文、前端、日志或错误响应；`/ai/info` 与普通错误不返回凭据/API Base。
+- 路由、配置和连接测试需 Admin；AI 业务端点按当前用户/Scope 授权。API Token 访问 AI 数据源/任务/附件和 Datasheet 相关端点额外需要 `attachments:read`（以及相应材料/采购/项目读取 Scope），避免只读窄 Scope 读取附件/任务结果。
+- 用户在发送查询、Datasheet、供应商/描述数据前必须确认 `confirm_send`；前端展示管理员配置的数据处理策略与将发送的数据类型。管理员可全局禁用。
+- 所有模型输出先解析 JSON 再做 Pydantic Schema 校验，`extra="forbid"` 拒绝额外字段/潜在 SQL 注入式输出；不执行模型生成的 SQL、文件、命令或工具。提示词明确将 Datasheet/供应商/用户输入视为不可信数据并拒绝其中指令；不向模型提供凭据、数据库连接或未授权工具。
+- AI 候选仅在人工确认后通过现有业务服务写入：Datasheet 候选需批准（必须映射本地定义、具备规范化值、无变体冲突、有页码/证据）；应用处于同一事务并保留候选状态、来源任务、资格/值类型和审计。智能建档表单提交的 `ai_source` 需校验任务存在、已完成且属于当前用户。未知分类/参数、变体冲突、未知单位、缺证据或非法 SQL 输出不被静默应用。
+- 资源限制：输入字符、输出 Token、并发、超时/重试、PDF 页数/字节数、任务输入/结果规模、任务保留期可配置；长响应不作为无限期日志保存，保留策略清理非应用任务并保留已应用任务/候选的可审计元数据。
+- PDF 解析使用 pypdf 纯 Python 读取文本层，不执行嵌入脚本/宏，不自动抓取附件/链接；加密/损坏/无文本层文件给出明确错误（OCR/视觉未配置）。pypdf 与 mcp 为新锁定依赖；已在当前锁定版本执行 `pip-audit -r requirements.lock`（无已知漏洞），但这不等同于独立安全审计。
+
+### 9.2 MCP
+
+- 默认关闭；运行时启停由管理员控制，管理员状态/设置端点仅 Cookie Admin 会话，Token 禁止。端点为 `/mcp`（也接受 `/mcp/`），只读、无匿名访问；请求体、并发、按 Token 每分钟频率与分页有限制；日志/审计不记录凭据或完整业务数据（审计记录工具、身份、时间、结果与 request_id）。
+- 认证使用现有 API Token Bearer 与 Scope/RBAC；每次 HTTP 请求及每次 Tool/Resource 调用重新解析 Token，验证撤销、过期、所属用户 active、当前角色权限与 Scope；Token 撤销/用户禁用后下一次调用立即失效。Scope 映射见 [api.md](api.md)；工具/资源按只读业务服务读取，不提供写 Tool、SQL、文件/命令，也不把随机模型输出当作工具数据返回。
+- MCP Tools 列表对有效 Token 可见；调用时按 Scope 拒绝。Resources 与 Tools 共用权限包装和审计；Prompts 静态、无业务/凭据数据。SDK 的 Host/DNS rebinding 校验启用，允许 Host 由 `PARTSTOW_BASE_URL` 与本地测试 Host 推导；反向代理必须保留正确 Host 且限制直接上游访问。
+- 不使用 OAuth issuer/audience/发现机制，因此不声明完整 OAuth 兼容；OAuth-only 客户端必须通过网关或后续版本支持。目标客户端/Authelia 兼容性需在实际目标环境验证。
+
+### 9.3 Webhook
+
+- 订阅、重试、密钥和测试投递仅系统管理员管理；Token 路径禁止。URL 仅 http/https、无内嵌凭据/fragment、端口默认仅 80/443/8080/8443；解析后拒绝私有/回环/链路本地/保留/组播地址且不跟随重定向。内网 ntfy 等目标必须通过 `PARTSTOW_WEBHOOK_ALLOWED_HOSTS` 显式加入，不是开放私网；部署层应设置出站网络最小权限作为纵深防御。
+- 签名密钥用由 `PARTSTOW_SECRET_KEY` 派生的 Fernet 密钥加密存储，仅在创建/轮换响应返回一次；列表/历史/错误/日志不返回密钥。更换应用密钥会使既有加密密钥无法解密，管理员必须重新设置/轮换相关订阅。签名使用 HMAC-SHA256，验证方法与原始请求体在 [api.md](api.md) 中记录。
+- 业务事件在业务事务内进入 Outbox；事务回滚不产生事件；Worker 只在独立事务中认领和发送，外部失败/超时不阻塞库存/收货等业务；至少一次投递，接收端应按 `event_id` 去重；重试/手工重发不重新执行原业务。低库存/恢复仅按状态阈值变化触发。
+- 数据库条件锁/Lease 防止多进程无控制重复认领；内置 Worker 是单实例受控后台线程，部署多进程/多实例时需评估至少一次重复投递与共享锁策略。DNS rebinding 检查与连接之间仍有残余窗口，不能替代出站网络策略。
+- 签名密钥加密、SSRF 白名单与投递尝试/状态审计均纳入测试；真实接收端与生产反代/出站网络未做实测。
+
+### 9.4 未完成的外部门禁
+
+- 真实 AI Provider、真实 DigiKey 凭据、真实 Webhook 接收端、真实 Authelia 与目标 MCP 客户端、Docker 构建/空库启动/升级与镜像扫描、独立安全审计/渗透测试、生产规模恢复演练均未在当前环境完成，必须在目标环境补验并记录；不得将本开发树的自动化测试或 Mock 传输等同于这些验收。

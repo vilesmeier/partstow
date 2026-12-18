@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from sqlalchemy import delete, exists, func, or_, select, update
 from sqlalchemy.orm import Session, selectinload
@@ -24,6 +25,7 @@ from app.core.units import (
     parse_scaled_quantity,
 )
 from app.models import (
+    AiJob,
     AlternativePart,
     Bom,
     BomItem,
@@ -57,6 +59,7 @@ from app.modules.category.service import (
     definition_view,
     get_effective_definitions,
 )
+from app.modules.external.schemas import ExternalSourceRecordInput
 from app.modules.inventory.domain import stock_status
 from app.modules.inventory.service import part_stock_quantities
 from app.modules.material.schemas import (
@@ -98,9 +101,7 @@ from app.modules.material.service import (
     normalize_mpn,
 )
 from app.modules.purchase.availability import in_transit_quantities
-
-if TYPE_CHECKING:
-    from app.modules.external.schemas import ExternalSourceRecordInput
+from app.modules.webhook.events import publish_event
 
 
 def _username_for(session: Session, user_id: str | None) -> str | None:
@@ -132,7 +133,11 @@ def _record_external_source(
     record_audit(
         session,
         ctx,
-        action=f"external_data.{source.action}",
+        action=(
+            f"ai_data.{source.action}"
+            if source.provider == "ai"
+            else f"external_data.{source.action}"
+        ),
         target_type="part",
         target_id=part_id,
         summary=f"Applied external data from {source.provider}",
@@ -141,6 +146,36 @@ def _record_external_source(
             "external_id": source.external_id,
             "fields": fields,
         },
+    )
+
+
+def _ai_source(
+    session: Session,
+    ctx: ServiceContext,
+    ai_source: Any,
+    action: str,
+) -> ExternalSourceRecordInput | None:
+    if ai_source is None:
+        return None
+    job = session.get(AiJob, ai_source.job_id)
+    if job is None or job.status != "completed" or job.actor_id != ctx.actor_id:
+        raise DomainValidationError(
+            "AI source job is not available for this user",
+            code="ai_job_not_available",
+        )
+    if job.kind not in {"part_candidate", "datasheet_parse"}:
+        raise DomainValidationError(
+            "AI source job kind is not supported for part writes",
+            code="ai_job_not_available",
+        )
+    fields = [str(field).strip()[:100] for field in ai_source.applied_fields if str(field).strip()]
+    return ExternalSourceRecordInput(
+        provider="ai",
+        external_id=job.id,
+        source_url=None,
+        queried_at=job.finished_at or job.created_at,
+        action=action,
+        applied_fields=fields[:200],
     )
 
 
@@ -741,6 +776,7 @@ class PartService:
                         "manufacturer_disabled",
                         "Parts must use an active manufacturer",
                     )
+            actual_source = external_source or _ai_source(session, ctx, payload.ai_source, "create")
             internal_code = None
             if payload.internal_code and payload.internal_code.strip():
                 internal_code = normalize_code(payload.internal_code, field="internal_code")
@@ -799,8 +835,33 @@ class PartService:
                     "mpn": mpn,
                 },
             )
-            if external_source is not None:
-                _record_external_source(session, ctx, part.id, external_source)
+            if actual_source is not None:
+                _record_external_source(session, ctx, part.id, actual_source)
+            publish_event(
+                session,
+                event_type="material.created",
+                object_type="part",
+                object_id=part.id,
+                data={
+                    "part_id": part.id,
+                    "internal_code": internal_code,
+                    "name": name,
+                    "mpn": mpn,
+                    "package": part.package,
+                    "category_id": category.id,
+                    "manufacturer_id": part.manufacturer_id,
+                    "base_unit": part.base_unit,
+                    "quantity_scale": part.quantity_scale,
+                    "status": part.status,
+                },
+                context={
+                    "part_id": part.id,
+                    "category_id": category.id,
+                    "manufacturer_id": part.manufacturer_id,
+                },
+                request_id=ctx.request_id,
+                enabled=self.db.settings.webhook_enabled,
+            )
             _flush(session)
             session.expire_all()
             created = self._load_part(session, part.id)
@@ -833,11 +894,13 @@ class PartService:
         payload: PartUpdate,
         *,
         external_source: "ExternalSourceRecordInput | None" = None,
+        post_update: Callable[[Session], None] | None = None,
     ) -> PartDetail:
-        fields = payload.model_fields_set - {"revision"}
+        fields = payload.model_fields_set - {"revision", "ai_source"}
 
         def operation(session: Session) -> PartDetail:
             part = self._load_part(session, part_id)
+            actual_source = external_source or _ai_source(session, ctx, payload.ai_source, "update")
             if payload.revision != part.revision:
                 raise ConflictError(
                     "part_revision_conflict",
@@ -1044,8 +1107,35 @@ class PartService:
                 summary=f"Updated part {part.internal_code}",
                 details={"changed": sorted(fields)},
             )
-            if external_source is not None:
-                _record_external_source(session, ctx, part.id, external_source)
+            if actual_source is not None:
+                _record_external_source(session, ctx, part.id, actual_source)
+            publish_event(
+                session,
+                event_type="material.updated",
+                object_type="part",
+                object_id=part.id,
+                data={
+                    "part_id": part.id,
+                    "internal_code": part.internal_code,
+                    "name": new_name,
+                    "mpn": new_mpn,
+                    "package": new_package,
+                    "category_id": new_category.id,
+                    "manufacturer_id": new_manufacturer_id,
+                    "status": new_status,
+                    "changed": sorted(fields),
+                    "revision": payload.revision + 1,
+                },
+                context={
+                    "part_id": part.id,
+                    "category_id": new_category.id,
+                    "manufacturer_id": new_manufacturer_id,
+                },
+                request_id=ctx.request_id,
+                enabled=self.db.settings.webhook_enabled,
+            )
+            if post_update is not None:
+                post_update(session)
             _flush(session)
             session.expire_all()
             updated = self._load_part(session, part.id)

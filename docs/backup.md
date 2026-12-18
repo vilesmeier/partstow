@@ -1,6 +1,6 @@
 # PartStow — 备份、恢复与数据迁移
 
-> 状态：V1.0.0 Stable 已提供 `partstow backup` CLI，SQLite 与 PostgreSQL 的备份/恢复路径均有自动化测试，并覆盖 V1.0.0 的 API Token、外部来源记录以及既有用户/角色、物料、库存、BOM、采购与附件数据。2026-12-18 在隔离环境分别执行了真实格式的 SQLite 与 PostgreSQL 完整恢复演练（合成数据），结果见 [SQLite 报告](qa/backup-restore-v1.0.0.json) 与 [PostgreSQL 报告](qa/backup-restore-postgres-v1.0.0.json)；**生产主机演练尚未执行**，RPO/RTO 数值仍是目标而非保证值。恢复操作应在应用停止写入后进行。
+> 状态：V1.1.0 开发树沿用 `partstow backup` CLI 与 `partstow-backup-v1` 格式，新增 AI/Webhook 表并已用合成数据重新执行 SQLite/PostgreSQL 真实格式恢复演练：每个后端 19 项检查通过（归档 schema `d5f8a2c9e1b7`、app_version 1.1.0；新 AI/Webhook 表为空时随备份恢复并核对计数）。报告见 [SQLite](qa/backup-restore-v1.1.0.json) 与 [PostgreSQL](qa/backup-restore-postgres-v1.1.0.json)；V1.0.0 历史报告见 [SQLite](qa/backup-restore-v1.0.0.json) 与 [PostgreSQL](qa/backup-restore-postgres-v1.0.0.json)。当前恢复 CLI 要求备份 `app_version` 与软件版本一致；v1.0.0 备份需用 v1.0.0 软件恢复后再升级到 v1.1.0，不能用 v1.1.0 软件直接恢复旧版本归档。**生产主机演练尚未执行**，RPO/RTO 仍是目标而非保证值；恢复前必须停止写入。
 
 ## 1. 命令概览
 
@@ -74,7 +74,7 @@ attachments/<shard>/<key>    # 实际附件文件
 - 数据库文件由 `PARTSTOW_DATABASE_URL` 指定；默认 `/data/db/partstow.db`。
 - 备份由 SQLite 自身的一致性备份 API 生成，不依赖简单复制正在写入的主文件。
 - 恢复在停写后替换数据库文件（含清理 WAL/SHM 文件）并恢复附件；之后重新启动应用即可。
-- 当前恢复 CLI 要求归档中的 `app_version` 与当前软件版一致；版本不一致会拒绝恢复，避免把旧 schema 直接带入新版本。V0.1.0/V0.2.0 备份应使用对应版本软件先恢复，再按版本升级流程迁移到 V1.0.0；不能用 V1.0.0 软件直接恢复旧版本备份。
+- 当前恢复 CLI 要求归档中的 `app_version` 与当前软件版一致；版本不一致会拒绝恢复，避免把旧 schema 直接带入新版本。V0.1.0/V0.2.0/V1.0.0 备份应使用对应版本软件先恢复，再按版本升级流程迁移到 V1.1.0；不能用 V1.1.0 软件直接恢复旧版本备份。
 
 ## 4. PostgreSQL
 
@@ -119,8 +119,8 @@ attachments/<shard>/<key>    # 实际附件文件
 - 自动化测试 `tests/test_backup.py`：
   - SQLite：创建含物料、结存、附件、项目/BOM、采购需求/订单、API Token 和外部来源记录的数据，生成归档，恢复到新数据目录与新数据库，核对各表计数/结存/附件文件、恢复后管理员登录与 Token 认证，并在无 `--force` 时拒绝覆盖已有目标。
   - PostgreSQL：使用嵌入式 PostgreSQL 16.2 及配套 `pg_dump`/`pg_restore` 做同类往返恢复（仅在 `--db=postgres` 测试矩阵执行）。
-- `tests/test_migrations.py` 验证 SQLite 升级/回退/再升级与 PostgreSQL 空库升级；`tests/test_workflow_migrations.py` 验证真实 V0.1.0 schema + 非空数据升级；`tests/test_v1_migrations.py` 验证真实 V0.2.0 schema + 非空数据在 SQLite 与 PostgreSQL 升级到 V1.0.0 head `b1e4f7a9c2d3`，核对用户/角色/OIDC 身份、物料/参数、库存、项目/BOM、采购/收货、附件、设置与新增表。
-- 独立恢复演练 `backend/scripts/qa_backup_restore.py`：使用真实 `partstow backup create` 生成归档（2026-12-18，schema `b1e4f7a9c2d3`，app_version 1.0.0）。SQLite：归档 26,550 字节、创建约 0.77 秒；全新数据目录恢复 0.75 秒 + 验证 0.99 秒（合计约 1.74 秒），报告 [qa/backup-restore-v1.0.0.json](qa/backup-restore-v1.0.0.json)。PostgreSQL（`--backend postgres`，嵌入式 PostgreSQL 16.2 + pgserver `pg_dump`/`pg_restore`）：归档 24,304 字节、创建约 1.02 秒；全新数据库/数据目录恢复 2.85 秒 + 验证 1.35 秒（合计约 4.20 秒），报告 [qa/backup-restore-postgres-v1.0.0.json](qa/backup-restore-postgres-v1.0.0.json)。两者各核对 30 个表的行数、管理员与 Editor 登录、API Token Bearer 认证、物料/动态参数、库存结存与流水、已发布 BOM、采购订单与收货、附件字节、设置、OIDC 身份关联、外部来源记录（19 项），并确认恢复后可继续创建物料。该数据为合成小数据集，不能外推大规模生产数据。
+- `tests/test_migrations.py` 验证 SQLite 升级/回退/再升级与 PostgreSQL 空库升级到当前 head `d5f8a2c9e1b7`；`tests/test_workflow_migrations.py` 验证真实 V0.1.0 schema + 非空数据升级；`tests/test_v1_migrations.py` 验证真实 V0.2.0 schema + 非空数据升级到 V1.0.0（`b1e4f7a9c2d3`），以及 V1.0.0 非空数据（含 API Token/外部来源记录）继续升级到 V1.1.0 head `d5f8a2c9e1b7` 并回退，核对用户/角色/OIDC 身份、物料/参数、库存、项目/BOM、采购/收货、附件、设置与新增表。
+- 独立恢复演练（V1.1.0，2026-12-18）：`backend/scripts/qa_backup_restore.py` 使用真实 `partstow backup create` 生成归档（schema `d5f8a2c9e1b7`，app_version 1.1.0），SQLite 归档 29,071 字节、创建约 0.78 秒；全新数据目录恢复 0.78 秒 + 验证 1.15 秒（合计约 1.93 秒），报告 [qa/backup-restore-v1.1.0.json](qa/backup-restore-v1.1.0.json)。PostgreSQL（`--backend postgres`，嵌入式 PostgreSQL 16.2 + pgserver `pg_dump`/`pg_restore`）：归档 26,891 字节、创建约 0.97 秒；全新数据库/数据目录恢复 1.68 秒 + 验证 1.42 秒（合计约 3.10 秒），报告 [qa/backup-restore-postgres-v1.1.0.json](qa/backup-restore-postgres-v1.1.0.json)。两者各核对 35 个表的行数（含 AI/Webhook 新表）、管理员与 Editor 登录、API Token Bearer 认证、物料/动态参数、库存结存与流水、已发布 BOM、采购订单与收货、附件字节、设置、OIDC 身份关联、外部来源记录（19 项），并确认恢复后可继续创建物料。AI/Webhook 新表在演练数据中为空，未覆盖其业务数据内容恢复；数据为合成小数据集，不能外推大规模生产数据。V1.0.0 历史报告仍保留在 [SQLite](qa/backup-restore-v1.0.0.json) / [PostgreSQL](qa/backup-restore-postgres-v1.0.0.json)。
 - 以上是开发自动化测试/隔离演练，不替代生产主机上的真实恢复演练。RPO ≤ 24h、RTO ≤ 2h 仍为设计目标；实际 RPO 取决于备份频率，实际 RTO 取决于数据量、硬件与恢复流程。备份保留周期、加密与异地保存策略需项目所有者确定。
 
 参见 [deployment.md](deployment.md)、[configuration.md](configuration.md) 与 [security.md](security.md)。

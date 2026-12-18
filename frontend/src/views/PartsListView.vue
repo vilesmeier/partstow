@@ -307,6 +307,17 @@ function goBulkEdit(): void {
   void router.push({ name: 'parts-bulk-edit' })
 }
 
+function goCompareSelected(): void {
+  if (selectedCount.value < 2) {
+    message.warning('请先勾选至少 2 个物料进行比较')
+    return
+  }
+  void router.push({
+    name: 'compare',
+    query: { parts: selectedIds.value.join(',') },
+  })
+}
+
 function readQuery(): void {
   const query = route.query
   const asString = (value: unknown): string | null =>
@@ -357,6 +368,10 @@ onMounted(async () => {
           @click="router.push({ name: 'part-new' })"
         >
           新建物料
+        </NButton>
+        <NButton @click="router.push({ name: 'ai-search' })">AI 搜索</NButton>
+        <NButton :disabled="selectedCount < 2" @click="goCompareSelected">
+          比较所选（{{ selectedCount }}）
         </NButton>
         <NButton tag="a" :href="exportHref" secondary>导出当前筛选 CSV</NButton>
       </template>

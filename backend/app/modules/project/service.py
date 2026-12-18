@@ -48,6 +48,7 @@ from app.modules.project.schemas import (
 )
 from app.modules.project.shortage import analyze_shortage, load_version_for_shortage
 from app.modules.project.snapshots import build_part_snapshot
+from app.modules.webhook.events import publish_event
 
 PROJECT_SORTABLE = {
     "code": Project.code,
@@ -745,6 +746,24 @@ class ProjectService:
                 target_id=version.id,
                 summary=f"Released BOM version {version.bom.code} {version.version}",
                 details={"item_count": len(version.items)},
+            )
+            publish_event(
+                session,
+                event_type="bom.published",
+                object_type="bom_version",
+                object_id=version.id,
+                data={
+                    "project_id": version.bom.project_id,
+                    "project_code": version.bom.project.code,
+                    "bom_id": version.bom_id,
+                    "bom_code": version.bom.code,
+                    "bom_version_id": version.id,
+                    "version": version.version,
+                    "item_count": len(version.items),
+                },
+                context={"project_id": version.bom.project_id},
+                request_id=ctx.request_id,
+                enabled=self.db.settings.webhook_enabled,
             )
             _flush(session)
             return self._version_detail(session, self._load_version(session, version.id))

@@ -1,5 +1,6 @@
 """Aggregate model imports used by Alembic and services."""
 
+from app.modules.ai.models import AiExtractionCandidate, AiJob
 from app.modules.attachment.models import Attachment, PartAttachment
 from app.modules.audit.models import AuditLog
 from app.modules.auth.models import (
@@ -43,8 +44,15 @@ from app.modules.purchase.models import (
     ReceiptItem,
 )
 from app.modules.system.models import AppSetting, CodeSequence, IdempotencyKey
+from app.modules.webhook.models import (
+    WebhookDelivery,
+    WebhookEvent,
+    WebhookSubscription,
+)
 
 __all__ = [
+    "AiExtractionCandidate",
+    "AiJob",
     "AppSetting",
     "AlternativePart",
     "ApiToken",
@@ -82,6 +90,9 @@ __all__ = [
     "User",
     "UserIdentity",
     "UserSession",
+    "WebhookDelivery",
+    "WebhookEvent",
+    "WebhookSubscription",
     "part_tags",
     "user_roles",
 ]

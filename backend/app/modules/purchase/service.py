@@ -43,6 +43,7 @@ from app.modules.project.schemas import (
 from app.modules.project.shortage import analyze_shortage, load_version_for_shortage
 from app.modules.purchase.allocation import proportional_allocations
 from app.modules.purchase.availability import in_transit_quantities
+from app.modules.purchase.events import publish_purchase_order_event
 from app.modules.purchase.schemas import (
     LowStockGenerateRequest,
     LowStockGenerationResult,
@@ -1323,6 +1324,13 @@ class PurchaseService:
                 summary="Confirmed purchase order",
                 details={"item_count": len(order.items)},
             )
+            publish_purchase_order_event(
+                session,
+                ctx,
+                event_type="purchase.ordered",
+                order=order,
+                enabled=self.db.settings.webhook_enabled,
+            )
             _flush(session)
             loaded = load_order(session, order.id)
             assert loaded is not None
@@ -1423,6 +1431,13 @@ class PurchaseService:
                     "item_count": len(items),
                 },
             )
+            publish_purchase_order_event(
+                session,
+                ctx,
+                event_type="purchase.ordered",
+                order=order,
+                enabled=self.db.settings.webhook_enabled,
+            )
             _flush(session)
             loaded = load_order(session, order.id)
             assert loaded is not None
@@ -1456,6 +1471,14 @@ class PurchaseService:
                 target_id=order.id,
                 summary="Cancelled purchase order",
             )
+            publish_purchase_order_event(
+                session,
+                ctx,
+                event_type="purchase.closed",
+                order=order,
+                enabled=self.db.settings.webhook_enabled,
+                extra={"reason": "cancelled"},
+            )
             _flush(session)
             loaded = load_order(session, order.id)
             assert loaded is not None
@@ -1483,6 +1506,14 @@ class PurchaseService:
                 target_type="purchase_order",
                 target_id=order.id,
                 summary="Closed remaining quantity on purchase order",
+            )
+            publish_purchase_order_event(
+                session,
+                ctx,
+                event_type="purchase.closed",
+                order=order,
+                enabled=self.db.settings.webhook_enabled,
+                extra={"reason": "closed_partial"},
             )
             _flush(session)
             loaded = load_order(session, order.id)

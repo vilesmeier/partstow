@@ -6,6 +6,46 @@
 
 （1.0.0 变更见下方；已按维护者授权提交、推送并创建 v1.0.0 tag；未发布 Docker 镜像或 Release 产物。）
 
+## [1.1.0] - 2026-12-18（已提交并推送；未打 tag/未发布）
+
+> 本次完成 v1.1.0 实现与验证，并已按用户授权提交、推送；**未创建 tag，未发布 Docker 镜像/Release**。真实 AI Provider 凭据、Docker 实机、真实 Authelia/目标 MCP 客户端兼容性、独立安全审计仍待外部条件。证据见 [V1.1.0 实现状态](docs/implementation-status-v1.1.0.md) 与 [V1.1.0 验收报告](docs/acceptance-v1.1.0.md)。
+
+### Added
+
+- MCP Server（MCP-01～04）：官方 `mcp==1.30.0` Python SDK、Streamable HTTP 只读端点 `/mcp`（同时接受 `/mcp/`）；17 个只读 Tools（search_parts、get_part/parameters、compare_parts、get_alternative_parts、get_datasheet_links、get_stock/locations、get_low_stock_parts、list/get projects、list/get boms、analyze_shortage、list_purchase_orders、get_incoming_stock、get_part_usage）、5 个 Resources 模板、5 个科研 Prompts；现有 API Token 自定义 Bearer + Scope/RBAC、每次 Tool/Resource 调用重新校验、审计 `mcp.tool_call`/`mcp.resource_read`、限流/并发/请求体/分页限制；默认关闭、管理员可在系统管理启停；不提供写工具、SQL、文件或命令访问。真实 MCP Python SDK 客户端端到端测试通过。
+- Webhook（WH-01～03）：订阅 CRUD/启停/过滤/密钥/超时/重试/测试投递；事务型 Outbox 事件 material.created/updated、inventory.received/issued、inventory.low_stock/stock_recovered（阈值状态变化）、bom.published、purchase.ordered/received/closed；数据库异步 Worker、HMAC-SHA256 签名/时间戳、有限指数退避、永久/临时错误区分、投递历史、手工重发、过期锁恢复；签名密钥 Fernet 加密、仅创建/轮换返回一次；SSRF 协议/端口/地址/重定向防护和显式内网主机白名单；事件至少一次语义。
+- AI（AI-01～07）：OpenAI-compatible Chat Completions 适配器（超时/重试/并发/Token 用量）、服务端凭据环境/文件、连接测试、任务模型路由、全局启停；`ai_jobs` 异步任务队列和 `ai_extraction_candidates`；智能建档候选（外部结构化候选优先、分类/字段/参数/重复/来源/差异、人工填写与应用来源）；Datasheet 本地 PDF 文本层解析（pypdf）、页/证据、min/typ/max/条件/资格、单位规范化（含 AI 单位别名）、变体冲突、人工确认/编辑/拒绝/事务应用；受控自然语言查询（parts/projects/shortage/purchase_orders/part_usage）与 Token 目标 Scope；确定性器件比较和可选 AI 摘要。
+- UI-09：系统管理“AI 配置”“MCP 服务”“Webhook”标签页；物料表单 AI 智能建档候选面板；物料详情 Datasheet 解析/审核/应用面板；独立 AI 自然语言搜索页；独立器件比较页（从物料列表勾选或详情加入）；AI 数据策略/外部发送确认提示；物料列表 AI 搜索/比较所选入口。
+- 数据库迁移 `d5f8a2c9e1b7`（down_revision `b1e4f7a9c2d3`）：新增 `ai_jobs`、`ai_extraction_candidates`、`webhook_subscriptions`、`webhook_events`、`webhook_deliveries` 及索引/约束；不修改 v1.0.0 列语义。
+- 测试与 QA：后端 AI/Webhook/MCP/比较/迁移测试与官方 MCP 客户端真实 HTTP 集成测试；v1.0.0 非空库升级到 v1.1.0 的 SQLite/PostgreSQL 测试；前端新增页面类型检查/构建；文档与 ADR-0006/0007。
+- 新运行时依赖：`mcp==1.30.0`（官方 MCP Python SDK，流式 HTTP/FastMCP 协议实现）与 `pypdf==7.4.1`（纯 Python PDF 文本层提取），均已锁定到 `requirements.lock`；未引入 Redis/向量数据库/MinIO/本地模型服务。
+
+### Changed
+
+- 版本号、后端包、前端包、package-lock、Docker 镜像/Compose 标签更新为 `1.1.0`；`.env.example` 增加 AI/MCP/Webhook 配置；运行时系统设置增加 `ai_provider_config`/`mcp_server_config`。
+- API Token Scope 映射扩展至 `/ai`、`/webhooks`（禁止 Token）、`/mcp`（禁止 Token，协议端点使用自定义 Bearer）、`/compare`；AI 数据源/附件和任务结果额外要求 `attachments:read`。
+- PartService/InventoryService/ProjectService/PurchaseService 在业务事务内加入 Outbox 事件与 AI 来源校验/候选应用钩子；不改变既有库存/BOM/采购事务语义。
+- OpenAPI 元数据、文档导航、README、AGENTS、ROADMAP、FEATURES、架构、API、安全、配置、开发、部署、用户指南和备份说明同步到 v1.1.0；v1.0.0 文档与报告保留为历史。
+
+### Fixed
+
+- 修复 Webhook 签名密钥在普通 API 响应/投递历史中出现的问题（当前只返回 `has_secret`；原始密钥仅创建/轮换一次）。
+- 修复 MCP 多 TestClient/lifespan 复用同一 Session Manager 导致的启动错误；每个 app lifespan 重建 MCP runtime。
+- 修复低库存初始空库存收到首批库存时误报“恢复”的问题：仅对 `low_stock` 状态阈值变化发送低库存/恢复事件。
+- 统一 v1.0.0 迁移测试到显式 V1 head，并新增独立 V1.1.0 非空数据升级/回退测试，避免把“最新 head”误当作固定版本。
+
+### Security
+
+- AI/MCP/Webhook 默认最小暴露：AI 默认关闭且凭据只在服务端；MCP 默认关闭、只读且不提供写 Tool/SQL/文件/命令；Webhook 订阅/密钥仅系统管理员管理。
+- AI 输入/输出边界：文档、供应商和用户内容作为不可信数据处理；Output Schema 使用 `extra=forbid`；提示注入、额外 SQL 字段/未知字段被拒绝；未映射/未知单位/变体冲突/缺证据候选不能直接写入；AI 候选和 Datasheet 应用均需人工确认与审计。
+- MCP 认证/审计：Bearer API Token、现有 RBAC/Scope、每次调用重新校验、撤销/禁用立即失效、失败/成功调用审计、请求体/并发/频率/分页限制；不宣称完整 OAuth。
+- Webhook：HMAC-SHA256 签名/时间戳、至少一次去重依据、Fernet 加密密钥、SSRF 地址/端口/协议/重定向防护、白名单式内网访问；错误信息与日志不含密钥。
+- 真实 AI Provider、Docker、目标 MCP 客户端/Authelia 兼容性和独立安全审计仍未完成，不得据此宣称生产安全验收通过。
+
+### Verification
+
+- SQLite/PostgreSQL 后端全套测试、迁移与 v1.0.0 非空库升级；前端 Vitest/构建与类型检查；Ruff；官方 MCP Python SDK 客户端真实 HTTP 端到端。具体数字与未执行项见 [V1.1.0 验收报告](docs/acceptance-v1.1.0.md)。
+
 ## [1.0.0] - 2026-12-18
 
 > 已按维护者授权提交、推送并创建 v1.0.0 tag；未发布 Docker 镜像或 Release 产物。真实供应商 API 凭据验收、Docker 实机、独立安全审计和许可证仍待维护者确认，验证范围与未执行项见 [V1.0.0 实现状态](docs/implementation-status.md)、[V1.0.0 验收报告](docs/acceptance-v1.0.0.md) 与 [发布说明](RELEASE_NOTES_v1.0.0.md)。

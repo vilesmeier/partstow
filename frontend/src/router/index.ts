@@ -34,6 +34,18 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '物料' },
       },
       {
+        path: 'ai-search',
+        name: 'ai-search',
+        component: () => import('@/views/AiSearchView.vue'),
+        meta: { title: 'AI 搜索' },
+      },
+      {
+        path: 'compare',
+        name: 'compare',
+        component: () => import('@/views/CompareView.vue'),
+        meta: { title: '器件比较' },
+      },
+      {
         path: 'parts/new',
         name: 'part-new',
         component: () => import('@/views/PartFormView.vue'),
