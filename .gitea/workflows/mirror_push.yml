@@ -7,6 +7,8 @@
 #     至少具有 Contents 与 Workflows 写权限；不要在仓库级用同名密钥覆盖
 #   - GITEA_TOKEN 是 Gitea 自动提供的 job token，无需手动创建同名密钥
 #   - 运行器必须安装 git-lfs
+#   - 运行器需能通过本机 7890 端口的 HTTP 代理访问 github.com；
+#     Gitea 源端拉取仍使用运行器的默认网络配置
 #
 # 本工作流只同步引用，不创建 GitHub Release。fork 无法镜像；请勿在 GitHub
 # 目标仓库保留仅属于 GitHub 的长期分支或标签，因为推送会原子强推并清理它们。
@@ -95,10 +97,13 @@ jobs:
           git -c credential.helper= lfs fetch --all origin
 
           export GIT_AUTH_USER=x-access-token GIT_AUTH_TOKEN="$MIRROR_TOKEN"
-          # The runner can reach GitHub directly. Keep existing proxy exclusions.
-          no_proxy="${no_proxy:+$no_proxy,}${NO_PROXY:+$NO_PROXY,}github.com"
-          export no_proxy NO_PROXY="$no_proxy"
-          echo 'Using a direct connection for github.com'
+          # Reach GitHub through the runner's proxy on port 7890. Clear any
+          # NO_PROXY entries so github.com cannot fall back to a direct connection.
+          github_proxy='http://127.0.0.1:7890'
+          export http_proxy="$github_proxy" https_proxy="$github_proxy"
+          export HTTP_PROXY="$github_proxy" HTTPS_PROXY="$github_proxy"
+          unset no_proxy NO_PROXY
+          echo "Using proxy ${github_proxy} for github.com"
           echo 'Pushing Git LFS objects to GitHub'
           git -c credential.helper= lfs push --all github
           # Only mirror branches and tags. GitHub-only branches and tags are pruned.

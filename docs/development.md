@@ -227,7 +227,7 @@ docker build -t partstow:1.1.0 .
 
 仓库另有三个发布型 workflow；它们都带有服务器地址判断，不会在错误平台执行：
 
-- `.gitea/workflows/mirror_push.yml`：由 Gitea Actions 执行，把分支、标签和 Git LFS 对象镜像到 GitHub。需要仓库变量 `MIRROR_REPO`（`owner/repo`）和 Gitea 用户级（或组织级）Actions Secret `MIRROR_TOKEN`（GitHub PAT，对目标仓库具有 Contents 读写权限；由于镜像包含 `.github/workflows`，还需 Workflows 读写权限，经典 PAT 对应 `repo` + `workflow` scope；不要在仓库级用同名密钥覆盖共享 Secret）；源端读取使用 Gitea 自动提供的 `GITEA_TOKEN`。运行器需要安装 `git-lfs`，目标仓库分支保护须允许该 token 强推。该任务会强推并清理 GitHub 上仅存在的分支/标签，不创建 GitHub Release。
+- `.gitea/workflows/mirror_push.yml`：由 Gitea Actions 执行，把分支、标签和 Git LFS 对象镜像到 GitHub。需要仓库变量 `MIRROR_REPO`（`owner/repo`）和 Gitea 用户级（或组织级）Actions Secret `MIRROR_TOKEN`（GitHub PAT，对目标仓库具有 Contents 读写权限；由于镜像包含 `.github/workflows`，还需 Workflows 读写权限，经典 PAT 对应 `repo` + `workflow` scope；不要在仓库级用同名密钥覆盖共享 Secret）；源端读取使用 Gitea 自动提供的 `GITEA_TOKEN`。运行器需要安装 `git-lfs`，目标仓库分支保护须允许该 token 强推。GitHub 推送固定经运行器本机 `http://127.0.0.1:7890` HTTP 代理访问 `github.com`（并清除 `no_proxy` 中可能存在的 GitHub 直连例外）；Gitea 源端拉取不套用该代理设置。该任务会强推并清理 GitHub 上仅存在的分支/标签，不创建 GitHub Release。
 - `.github/workflows/docker-publish.yml`：仅在 GitHub 上由 `release: published` 触发；要求 Release tag 以 `v` 开头，使用 `GITHUB_TOKEN` 登录 GHCR。把 `ghcr.io/<owner>/<repo>` 推送为 Release tag，稳定版额外推送 `latest`（预发布不加）。第一次发布需要维护者在 GitHub 上手动创建 Release；Gitea 侧的镜像 workflow 不创建 Release。
 - `.github/workflows/mkdocs-pages.yml`：仅在 GitHub 上执行。PR 只运行 `mkdocs build --strict` 校验；push 到 `main`（且 docs、`mkdocs.yml`、文档依赖或本工作流变更）或 `main` 上的手动运行会部署到 GitHub Pages。首次使用需在 GitHub 仓库 Settings → Pages → Source 选择 “GitHub Actions”。workflow 会把 `MKDOCS_SITE_URL` 注入构建，默认推导为 `https://<owner>.github.io/<repo>/`；自定义域名或用户站点可设置仓库变量 `PAGES_SITE_URL` 覆盖。`mkdocs.yml` 通过 `!ENV` 读取该地址并生成 sitemap。
 
