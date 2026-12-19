@@ -384,6 +384,7 @@ class PartService:
                 quantity_scale=item.quantity_scale,
                 unit=item.unit,
                 sort_order=item.sort_order,
+                dnp=bool(item.dnp),
             )
             for item, version, bom, project in reference_rows
         ]

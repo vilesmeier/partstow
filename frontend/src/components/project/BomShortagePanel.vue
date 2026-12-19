@@ -7,13 +7,16 @@ import {
   NInputNumber,
   NModal,
   NSelect,
+  useDialog,
   useMessage,
 } from 'naive-ui'
 import { RouterLink } from 'vue-router'
 
 import { isApiError } from '@/api/client'
-import { bomVersionsApi, exportUrl } from '@/api/endpoints'
+import { aiApi, bomVersionsApi, exportUrl } from '@/api/endpoints'
 import type {
+  AiBomSummaryResponse,
+  BomPathStepView,
   ShortageBasis,
   ShortageConversionResult,
   ShortageView,
@@ -38,8 +41,20 @@ const props = defineProps<{
 }>()
 
 const message = useMessage()
+const dialog = useDialog()
 
 const plannedQuantity = ref<number | null>(1)
+const aiSummary = ref<AiBomSummaryResponse | null>(null)
+const aiLoading = ref(false)
+const aiError = ref<unknown>(null)
+const resultFilter = ref<'all' | 'shortage' | 'pending' | 'in_transit'>('all')
+
+const resultFilterOptions = [
+  { label: '全部结果', value: 'all' },
+  { label: '仅缺料物料', value: 'shortage' },
+  { label: '仅有在途物料', value: 'in_transit' },
+  { label: '仅待处理行', value: 'pending' },
+]
 const shortage = ref<ShortageView | null>(null)
 const loading = ref(false)
 const error = ref<unknown>(null)
@@ -218,11 +233,60 @@ function hasShortage(value: string): boolean {
   return isPositiveDecimal(value)
 }
 
+const visibleParts = computed(() => {
+  const rows = shortage.value?.parts ?? []
+  if (resultFilter.value === 'pending') return []
+  if (resultFilter.value === 'shortage') {
+    return rows.filter(
+      (part) => hasShortage(part.realtime_shortage) || hasShortage(part.projected_shortage),
+    )
+  }
+  if (resultFilter.value === 'in_transit') {
+    return rows.filter((part) => hasShortage(part.in_transit))
+  }
+  return rows
+})
+
+function summarize(): void {
+  const current = shortage.value
+  if (!current) return
+  dialog.warning({
+    title: 'AI 缺料摘要',
+    content:
+      '确认将当前缺料分析结果、待处理/排除行及来源路径发送到配置的 AI Provider？该操作只读，不会生成采购申请或修改 BOM。',
+    positiveText: '确认发送',
+    negativeText: '取消',
+    onPositiveClick: async () => {
+      aiLoading.value = true
+      aiError.value = null
+      aiSummary.value = null
+      try {
+        aiSummary.value = await aiApi.bomShortageSummary({
+          bom_version_id: props.versionId,
+          planned_quantity: current.planned_quantity,
+          confirm_send: true,
+        })
+      } catch (err) {
+        aiError.value = err
+      } finally {
+        aiLoading.value = false
+      }
+    },
+  })
+}
+
+function pathLabel(path: BomPathStepView[]): string {
+  return path
+    .map((step) => `${step.bom_code}@${step.version}[${step.designators || '—'}]`)
+    .join(' → ')
+}
+
 watch(
   () => props.versionId,
   () => {
     shortage.value = null
     error.value = null
+    resultFilter.value = 'all'
   },
 )
 </script>
@@ -233,6 +297,9 @@ watch(
       <div class="ps-section-title">
         <span>缺料分析</span>
         <div class="ps-row">
+          <NButton v-if="shortage" size="small" secondary :loading="aiLoading" @click="summarize">
+            AI 缺料摘要
+          </NButton>
           <NButton
             v-if="shortage"
             size="small"
@@ -278,6 +345,10 @@ watch(
         >
           转采购申请
         </NButton>
+        <div class="ps-field" style="max-width: 190px">
+          <label class="ps-field-label">结果筛选</label>
+          <NSelect v-model:value="resultFilter" :options="resultFilterOptions" />
+        </div>
         <span class="ps-muted">
           需求 = 单板用量 × 计划数量；可用量仅统计正常库位；在途量来自已下单/部分收货的采购订单。
         </span>
@@ -285,9 +356,30 @@ watch(
       <div class="ps-hint-box" style="margin-top: 8px">
         实时缺口只扣减可用库存；预计缺口再扣减在途数量。预计缺口为 0 不代表库存已经到货，仅表示在途可覆盖。
         未匹配物料、单位不兼容或数量精度无法表示的 BOM 行会列为“待处理”，不会计入采购需求。
+        多级 BOM 会按已锁定的子版本递归展开并聚合到最底层物料；DNP 行保留在 BOM 中但不计入需求，单独列为排除项。
       </div>
       <ErrorAlert :error="error" title="缺料分析失败" style="margin-top: 12px" />
       <div v-if="loading && !shortage" class="ps-empty">加载中…</div>
+      <ErrorAlert :error="aiError" title="AI 缺料摘要失败" style="margin-top: 10px" />
+      <div v-if="aiSummary" class="ps-hint-box" style="margin-top: 10px">
+        <div class="ps-strong">AI 缺料摘要</div>
+        <p>{{ aiSummary.summary }}</p>
+        <div v-if="aiSummary.key_changes.length">
+          <div class="ps-strong">要点</div>
+          <ul>
+            <li v-for="item in aiSummary.key_changes" :key="item">{{ item }}</li>
+          </ul>
+        </div>
+        <div v-if="aiSummary.risks.length">
+          <div class="ps-strong">风险</div>
+          <ul>
+            <li v-for="item in aiSummary.risks" :key="item">{{ item }}</li>
+          </ul>
+        </div>
+        <div v-if="aiSummary.caveats.length || aiSummary.missing_information.length" class="ps-muted">
+          注意：{{ [...aiSummary.caveats, ...aiSummary.missing_information].join('；') }}
+        </div>
+      </div>
 
       <template v-if="shortage">
         <dl class="ps-kv" style="margin-top: 14px">
@@ -295,18 +387,29 @@ watch(
           <dd>{{ shortage.project_code }} · {{ shortage.project_name }}</dd>
           <dt>BOM / 版本</dt>
           <dd>{{ shortage.bom_code }} · {{ shortage.bom_name }} / {{ shortage.version }}</dd>
+          <dt>BOM 层级</dt>
+          <dd>{{ shortage.is_multi_level ? '多级 BOM（已展开子版本）' : '单级 BOM' }}</dd>
           <dt>版本状态</dt>
           <dd><StatusTag kind="bomVersion" :value="shortage.state" /></dd>
           <dt>计划数量</dt>
           <dd>{{ shortage.planned_quantity }}</dd>
           <dt>计算时间</dt>
           <dd>{{ formatDateTime(shortage.calculated_at) }}</dd>
+          <dt>齐套情况</dt>
+          <dd>
+            实时：{{ shortage.ready_now ? '已齐套' : '未齐套' }} ·
+            预计：{{ shortage.ready_projected ? '可齐套' : '未齐套' }}
+            <span v-if="shortage.pending.length" class="ps-muted">
+              （仍有 {{ shortage.pending.length }} 条待处理行，结果不完整）
+            </span>
+          </dd>
         </dl>
 
+        <template v-if="resultFilter !== 'pending'">
         <div class="ps-section-title" style="margin-top: 16px">
-          <span>已匹配物料缺口（{{ shortage.parts.length }}）</span>
+          <span>已匹配物料缺口（{{ visibleParts.length }} / {{ shortage.parts.length }}）</span>
         </div>
-        <div v-if="shortage.parts.length" class="ps-table-wrap">
+        <div v-if="visibleParts.length" class="ps-table-wrap">
           <table class="ps-table">
             <thead>
               <tr>
@@ -323,7 +426,7 @@ watch(
               </tr>
             </thead>
             <tbody>
-              <tr v-for="part in shortage.parts" :key="part.part_id">
+              <tr v-for="part in visibleParts" :key="part.part_id">
                 <td class="ps-wrap">
                   <RouterLink
                     class="ps-link ps-mono"
@@ -362,14 +465,35 @@ watch(
                     </div>
                   </div>
                   <span v-else class="ps-muted">—</span>
+                  <div v-if="part.stock_lots?.length" class="ps-muted" style="margin-top: 4px">
+                    批次：
+                    <div v-for="lot in part.stock_lots" :key="`${lot.lot_id}-${lot.location_id}`">
+                      {{ lot.lot_code }} / {{ lot.location_code }} · {{ formatQuantity(lot.quantity, part.base_unit) }}
+                    </div>
+                  </div>
                 </td>
-                <td class="ps-wrap">{{ part.designators.join(', ') || '—' }}</td>
+                <td class="ps-wrap">
+                  <div>{{ part.designators.join(', ') || '—' }}</div>
+                  <div
+                    v-for="(source, index) in part.sources"
+                    :key="`${part.part_id}-source-${index}`"
+                    class="ps-muted"
+                  >
+                    {{ source.level }} 级来源：{{ pathLabel(source.path) }} ·
+                    {{ formatQuantity(source.per_unit_quantity, part.base_unit) }}/台
+                    <template v-if="source.root_multiplier !== '1'">
+                      · 根乘数 {{ source.root_multiplier }}
+                    </template>
+                  </div>
+                </td>
               </tr>
             </tbody>
           </table>
         </div>
-        <div v-else class="ps-empty">没有已匹配的物料行</div>
+        <div v-else class="ps-empty">没有符合筛选条件的物料行</div>
+        </template>
 
+        <template v-if="resultFilter === 'all' || resultFilter === 'pending'">
         <div class="ps-section-title" style="margin-top: 16px">
           <span>待处理行（{{ shortage.pending.length }}）</span>
           <span class="ps-muted">不参与采购需求计算，请先在 BOM 明细中处理</span>
@@ -383,11 +507,15 @@ watch(
                 <th>原始字段</th>
                 <th>已匹配物料</th>
                 <th>原因</th>
+                <th v-if="shortage.is_multi_level">路径</th>
                 <th>说明</th>
               </tr>
             </thead>
             <tbody>
-              <tr v-for="item in shortage.pending" :key="item.bom_item_id">
+              <tr
+                v-for="(item, index) in shortage.pending"
+                :key="`pending-${index}-${item.bom_item_id}`"
+              >
                 <td class="ps-wrap">{{ item.designators || '—' }}</td>
                 <td class="ps-num">{{ formatQuantity(item.quantity, item.unit) }}</td>
                 <td class="ps-wrap">
@@ -422,12 +550,60 @@ watch(
                   <span v-else class="ps-muted">未匹配</span>
                 </td>
                 <td>{{ shortagePendingReasonLabel(item.reason) }}</td>
+                <td v-if="shortage.is_multi_level" class="ps-wrap ps-muted">
+                  {{ pathLabel(item.path) }}
+                </td>
                 <td class="ps-wrap">{{ item.message }}</td>
               </tr>
             </tbody>
           </table>
         </div>
         <div v-else class="ps-empty">没有待处理行</div>
+        </template>
+
+        <template v-if="resultFilter === 'all' || resultFilter === 'pending'">
+        <div class="ps-section-title" style="margin-top: 16px">
+          <span>DNP / 停用 / 排除行（{{ shortage.excluded.length }}）</span>
+          <span class="ps-muted">不贴片或已停用，不计入缺料需求但保留在 BOM 中</span>
+        </div>
+        <div v-if="shortage.excluded.length" class="ps-table-wrap">
+          <table class="ps-table">
+            <thead>
+              <tr>
+                <th>位号</th>
+                <th class="ps-num">数量</th>
+                <th>物料</th>
+                <th>原因</th>
+                <th>路径</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr
+                v-for="(item, index) in shortage.excluded"
+                :key="`excluded-${index}-${item.bom_item_id}`"
+              >
+                <td class="ps-wrap">{{ item.designators || '—' }}</td>
+                <td class="ps-num">{{ formatQuantity(item.quantity, item.unit) }}</td>
+                <td class="ps-wrap">
+                  <template v-if="item.part_id">
+                    <RouterLink
+                      class="ps-link ps-mono"
+                      :to="{ name: 'part-detail', params: { id: item.part_id } }"
+                    >
+                      {{ item.part_internal_code }}
+                    </RouterLink>
+                    <div class="ps-muted">{{ item.part_name }}</div>
+                  </template>
+                  <span v-else class="ps-muted">未匹配</span>
+                </td>
+                <td>{{ shortagePendingReasonLabel(item.reason) }}</td>
+                <td class="ps-wrap ps-muted">{{ pathLabel(item.path) }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div v-else class="ps-empty">没有 DNP、停用或排除行</div>
+        </template>
       </template>
     </div>
 

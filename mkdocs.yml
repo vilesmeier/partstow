@@ -14,6 +14,9 @@ nav:
       - PRD: PRD.md
       - 功能清单: FEATURES.md
       - 版本路线图: ROADMAP.md
+      - V1.2.0 需求基线: PartStow-v1.2.0-Requirements.md
+      - V1.2.0 实现状态: implementation-status-v1.2.0.md
+      - V1.2.0 验收报告: acceptance-v1.2.0.md
       - V1.1.0 需求增补: PartStow-v1.1.0-Requirements.md
       - V1.1.0 实现状态: implementation-status-v1.1.0.md
       - V1.1.0 验收报告: acceptance-v1.1.0.md
@@ -37,6 +40,7 @@ nav:
       - ADR-0005: decisions/ADR-0005-api-tokens-and-scopes.md
       - ADR-0006: decisions/ADR-0006-ai-intelligence.md
       - ADR-0007: decisions/ADR-0007-mcp-and-webhooks.md
+      - ADR-0008: decisions/ADR-0008-bom-engineering.md
   - 使用与运维:
       - 用户指南: user-guide.md
       - 部署方案: deployment.md

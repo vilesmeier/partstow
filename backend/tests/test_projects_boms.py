@@ -360,7 +360,12 @@ def test_bom_versions_items_release_snapshot_and_immutability(auth_client: TestC
     copied_body = copied.json()
     assert copied_body["state"] == "draft"
     assert len(copied_body["items"]) == 2
-    assert all(item["snapshot"] is None for item in copied_body["items"])
+    # Copying preserves the historical source snapshots; they are immutable
+    # evidence and are not regenerated for the new draft.
+    assert all(item["snapshot"] is not None for item in copied_body["items"])
+    assert {item["snapshot"]["captured_at"] for item in copied_body["items"]} == {
+        item["snapshot"]["captured_at"] for item in released_body["items"]
+    }
     copied_item = copied_body["items"][0]
     assert copied_item["designators"] == "R1, R2"
     assert copied_item["part"]["id"] == part["id"]

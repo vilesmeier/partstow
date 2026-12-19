@@ -36,6 +36,8 @@ const NAV_ITEMS = [
   { key: 'locations', label: '库位', path: '/locations' },
   { key: 'inventory', label: '库存', path: '/inventory' },
   { key: 'projects', label: '项目', path: '/projects' },
+  { key: 'boms', label: 'BOM', path: '/boms' },
+  { key: 'bom-plans', label: '备料分析', path: '/bom-plans' },
   { key: 'purchase', label: '采购', path: '/purchase' },
   { key: 'imports', label: '导入', path: '/imports' },
   { key: 'tokens', label: 'API 令牌', path: '/tokens' },
@@ -58,7 +60,8 @@ const activeKey = computed(() => {
   if (name === 'part-detail' || name === 'part-new' || name === 'part-edit' || name === 'parts-bulk-edit') {
     return 'parts'
   }
-  if (name === 'project-detail' || name === 'bom-detail') return 'projects'
+  if (name === 'project-detail') return 'projects'
+  if (name === 'bom-detail' || name === 'boms') return 'boms'
   if (name === 'purchase-order-detail') return 'purchase'
   const item = navItems.value.find((entry) => entry.path === route.path)
   return item?.key ?? (name === 'dashboard' ? 'dashboard' : name)

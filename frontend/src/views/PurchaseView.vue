@@ -230,8 +230,18 @@ function sourceRefSummary(request: PurchaseRequestView): string {
     }
     if (request.planned_quantity) parts.push(`计划 ${request.planned_quantity}`)
     if (request.basis) parts.push(`基准 ${request.basis === 'realtime' ? '实时' : '预计'}`)
+    const roots = sourceRefRoots(ref)
+    if (roots.length) {
+      parts.push(
+        `根计划 ${roots.length} 个：${roots
+          .slice(0, 3)
+          .map((root) => `${root.project_code ?? '—'}/${root.bom_code ?? '—'}@${root.version ?? '—'}×${root.planned_quantity ?? '?'}`)
+          .join('、')}${roots.length > 3 ? ' 等' : ''}`,
+      )
+    }
     const bomItems = (ref as { bom_items?: unknown }).bom_items
     if (Array.isArray(bomItems) && bomItems.length) parts.push(`来源明细 ${bomItems.length} 行`)
+    if ((ref as { multi_level?: unknown }).multi_level === true) parts.push('多级 BOM')
     return parts.join(' · ') || '缺料申请'
   }
   if (request.source_type === 'low_stock') {
@@ -240,6 +250,56 @@ function sourceRefSummary(request: PurchaseRequestView): string {
     return `最低库存 ${minStock ?? '—'} · 生成时可用 ${available ?? '—'}`
   }
   return '—'
+}
+
+interface SourceRefStep {
+  bom_code?: string
+  version?: string
+  designators?: string | null
+}
+
+interface SourceRefLine {
+  bom_code?: string
+  bom_version?: string
+  designators?: string | null
+  level?: number
+  per_unit_quantity?: string
+  root_multiplier?: string
+  path?: SourceRefStep[]
+}
+
+interface SourceRefRoot {
+  project_code?: string
+  bom_code?: string
+  version?: string
+  planned_quantity?: number
+}
+
+function sourceRefRoots(ref: Record<string, unknown>): SourceRefRoot[] {
+  const roots = ref.roots
+  if (!Array.isArray(roots)) return []
+  return roots.filter((root): root is SourceRefRoot => Boolean(root) && typeof root === 'object')
+}
+
+function sourceRefLines(ref: Record<string, unknown> | null): SourceRefLine[] {
+  if (!ref) return []
+  const lines = ref.bom_items
+  if (!Array.isArray(lines)) return []
+  return lines.filter(
+    (line): line is SourceRefLine => Boolean(line) && typeof line === 'object',
+  )
+}
+
+function sourceRefPath(line: SourceRefLine): string {
+  if (!Array.isArray(line.path) || !line.path.length) {
+    return line.bom_code ? `${line.bom_code}@${line.bom_version ?? '?'}` : '—'
+  }
+  return line.path
+    .map(
+      (step) =>
+        `${step.bom_code ?? '?'}@${step.version ?? '?'}[${step.designators || '—'}]`,
+    )
+    .join(' → ')
 }
 
 function pretty(value: unknown): string {
@@ -1227,6 +1287,63 @@ onMounted(async () => {
           <div v-else class="ps-empty">尚未分配到采购订单</div>
         </div>
         <div v-if="requestDetail.source_ref">
+          <template v-if="sourceRefRoots(requestDetail.source_ref).length">
+            <div class="ps-section-title">
+              <span>根计划（{{ sourceRefRoots(requestDetail.source_ref).length }}）</span>
+            </div>
+            <div class="ps-table-wrap">
+              <table class="ps-table">
+                <thead>
+                  <tr>
+                    <th>项目</th>
+                    <th>BOM</th>
+                    <th>版本</th>
+                    <th class="ps-num">计划数量</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="(root, index) in sourceRefRoots(requestDetail.source_ref)" :key="index">
+                    <td>{{ root.project_code ?? '—' }}</td>
+                    <td>{{ root.bom_code ?? '—' }}</td>
+                    <td>{{ root.version ?? '—' }}</td>
+                    <td class="ps-num">{{ root.planned_quantity ?? '—' }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </template>
+          <template v-if="sourceRefLines(requestDetail.source_ref).length">
+            <div class="ps-section-title">
+              <span>采购来源追溯（{{ sourceRefLines(requestDetail.source_ref).length }} 条）</span>
+            </div>
+            <div class="ps-table-wrap">
+              <table class="ps-table">
+                <thead>
+                  <tr>
+                    <th class="ps-num">层级</th>
+                    <th>来源 BOM / 版本</th>
+                    <th>位号</th>
+                    <th class="ps-num">单台用量</th>
+                    <th class="ps-num">根乘数</th>
+                    <th>来源路径</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr
+                    v-for="(line, index) in sourceRefLines(requestDetail.source_ref)"
+                    :key="index"
+                  >
+                    <td class="ps-num">{{ line.level ?? 1 }}</td>
+                    <td>{{ line.bom_code ?? '—' }}@{{ line.bom_version ?? '—' }}</td>
+                    <td class="ps-wrap">{{ line.designators || '—' }}</td>
+                    <td class="ps-num">{{ line.per_unit_quantity ?? '—' }}</td>
+                    <td class="ps-num">{{ line.root_multiplier ?? '—' }}</td>
+                    <td class="ps-wrap ps-muted">{{ sourceRefPath(line) }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </template>
           <div class="ps-section-title"><span>来源原始数据（source_ref）</span></div>
           <pre class="ps-pre">{{ pretty(requestDetail.source_ref) }}</pre>
         </div>

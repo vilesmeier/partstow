@@ -8,6 +8,7 @@
 | V0.2.0 | P1 | Workflow | 附注 tag `v0.2.0`；未发布镜像（历史记录归档于实现状态） |
 | V1.0.0 | P2 | Stable | 已创建并推送 tag `v1.0.0`；镜像/Release 未发布；发布门禁部分待外部环境/维护者确认 |
 | V1.1.0 | P2/P3 增量授权 | Intelligence & Connectivity | 开发树已实现并验证；已按授权提交、推送并创建/推送 tag `v1.1.0`；未发布镜像/Release；真实 AI Provider、Docker、Authelia/MCP 客户端和独立审计待外部环境 |
+| V1.2.0 | BOM 工程增量 | BOM Engineering | 已提交并推送 `main`；SQLite/PostgreSQL 测试与前端构建通过；未创建 tag、未发布镜像/Release；Docker 实机因开发环境守护进程无权限未执行 |
 | V1.x | P3 | Extensions | 待确认 |
 
 ## V0.1.0 — Foundation
@@ -72,6 +73,23 @@
 - UI-09 与 QA-04：系统 AI/MCP/Webhook 管理页、物料 AI 建档与 Datasheet 审核、AI 搜索与器件比较页；双库测试、v1.0.0 非空库升级、官方 MCP 客户端端到端、前端构建/测试和文档。
 
 **门禁：** 与 v1.0.0 相同，真实凭据/目标环境/Docker/安全审计未完成前不得宣称正式发布；提交、tag 和发布需另行授权。
+
+## V1.2.0 — BOM Engineering
+
+目标：在 v1.1.0 之上按 [需求文件](PartStow-v1.2.0-Requirements.md) 增量实现 BOM 工程能力，保持已发布版本不可变、固定精度数量、库存/采购事务安全与 SQLite/PostgreSQL 兼容。
+
+开发树状态见 [V1.2.0 实现状态](implementation-status-v1.2.0.md) 与 [V1.2.0 验收报告](acceptance-v1.2.0.md)。版本号更新为 `1.2.0`，Alembic head 为 `9e4c2a7b1f63`（从 v1.1.0 head `d5f8a2c9e1b7` 升级）；**已提交并推送 `main`；未创建 tag、未发布 Docker 镜像或 Release**。Docker 镜像构建/容器启动因当前开发环境无法访问 docker 守护进程未执行；目标环境需补验。
+
+- BOM-01～BOM-02：BOM 工程档案/复制/归档；明细单行与批量编辑、位号范围、DNP/停用、来源字段、稳定身份与修订并发。
+- BOM-03～BOM-06：多级 BOM 固定子版本/树/锁定、递归展开与节点/时间限制、版本前序/校验/发布/归档、跨 BOM 差异与用量/缺料影响。
+- BOM-07～BOM-08：Altium/KiCad/通用模板、自定义映射、XLSX 工作表与 CSV 编码、供应商 SKU 匹配、封装冲突、追加/更新/替换与增量差异。
+- BOM-09：物料与子 BOM Where-used 过滤/旧版本/层级/导出的反向引用。
+- BOM-10～BOM-11：单根/多根/跨项目备料计划、重叠确认、库存只计一次、采购来源追踪与计划签名去重转化。
+- BOM-12：原始/层级/展开/聚合/缺料/差异/采购需求导出，制作数量与 DNP 排除、公式安全。
+- BOM-13～BOM-14：AI 差异/缺料/导入摘要与 BOM 智能建档入口；只读 MCP 树/展开/差异/父级/多根计划工具、REST、Webhook 与 Scope。
+- UI-10 与 QA-05：BOM 列表/备料分析/树/差异/导入体验；SQLite/PostgreSQL 全量测试与 v1.1.0 非空迁移、前端测试/构建、备份与 Compose 配置、文档与 ADR-0008。
+
+**门禁：** 与 v1.1.0 相同；Docker 实机、真实 AI Provider/供应商与独立安全审计仍未完成前不得宣称正式发布。提交/推送已完成；tag 和发布需另行授权。
 
 ## V1.x — Extensions（待独立确认）
 

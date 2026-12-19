@@ -4,13 +4,19 @@ import { NButton, NInput, NModal, NPagination, useDialog, useMessage } from 'nai
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 
 import { inventoryApi, projectsApi } from '@/api/endpoints'
-import type { MovementView, ProjectDetail, ProjectView } from '@/api/types'
+import type { BomView, MovementView, ProjectDetail, ProjectView } from '@/api/types'
 import ErrorAlert from '@/components/ErrorAlert.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import StatusTag from '@/components/StatusTag.vue'
+import BomCopyModal from '@/components/project/BomCopyModal.vue'
 import ProjectFormModal from '@/components/project/ProjectFormModal.vue'
 import { useAuthStore } from '@/stores/auth'
-import { formatDateTime, formatQuantity } from '@/utils/format'
+import {
+  bomStatusLabel,
+  bomTypeLabel,
+  formatDateTime,
+  formatQuantity,
+} from '@/utils/format'
 
 const route = useRoute()
 const router = useRouter()
@@ -26,6 +32,8 @@ const error = ref<unknown>(null)
 const actionError = ref<unknown>(null)
 
 const editOpen = ref(false)
+const copyOpen = ref(false)
+const copyTarget = ref<BomView | null>(null)
 
 const bomModalOpen = ref(false)
 const bomError = ref<unknown>(null)
@@ -143,6 +151,15 @@ async function createBom(): Promise<void> {
   } finally {
     creatingBom.value = false
   }
+}
+
+function openCopy(bom: BomView): void {
+  copyTarget.value = bom
+  copyOpen.value = true
+}
+
+function onBomCopied(): void {
+  void loadProject()
 }
 
 function versionLink(bomId: string, versionId: string) {
@@ -316,15 +333,27 @@ onMounted(() => {
                 </RouterLink>
                 <span style="margin-left: 6px">{{ bom.name }}</span>
                 <span class="ps-muted" style="margin-left: 6px">
-                  {{ bom.version_count }} 个版本
+                  {{ bom.version_count }} 个版本 · 类型 {{ bomTypeLabel(bom.bom_type) }} ·
+                  当前版本 {{ bom.current_version || '—' }} · {{ bomStatusLabel(bom.status) }}
                 </span>
+                <StatusTag kind="bomStatus" :value="bom.status" size="small" />
               </div>
-              <NButton
-                size="tiny"
-                @click="router.push({ name: 'bom-detail', params: { id: bom.id } })"
-              >
-                打开 BOM
-              </NButton>
+              <div class="ps-row">
+                <NButton
+                  v-if="canWrite"
+                  size="tiny"
+                  secondary
+                  @click="openCopy(bom)"
+                >
+                  复制 BOM
+                </NButton>
+                <NButton
+                  size="tiny"
+                  @click="router.push({ name: 'bom-detail', params: { id: bom.id } })"
+                >
+                  打开 BOM
+                </NButton>
+              </div>
             </div>
             <div class="ps-table-wrap" style="margin-top: 8px">
               <table class="ps-table">
@@ -459,6 +488,13 @@ onMounted(() => {
       v-model:show="editOpen"
       :project="project"
       @saved="onProjectSaved"
+    />
+
+    <BomCopyModal
+      v-if="copyTarget"
+      v-model:show="copyOpen"
+      :bom="copyTarget"
+      @copied="onBomCopied"
     />
 
     <NModal

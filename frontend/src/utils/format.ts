@@ -215,8 +215,69 @@ export function shortagePendingReasonLabel(reason: string): string {
       unit_incompatible: '单位不兼容',
       quantity_precision: '数量精度无法表示',
       quantity_overflow: '数量超出精度上限',
+      child_bom_version_not_locked: '子 BOM 版本未锁定（须已发布或归档）',
+      child_bom_version_missing: '子 BOM 版本不存在',
+      child_bom_cycle: '子 BOM 循环引用',
+      subassembly_cycle: '子 BOM 循环引用',
+      subassembly_depth_exceeded: '子 BOM 层级超过上限',
+      child_bom_unit_invalid: '子 BOM 计量单位须为计数单位',
+      bom_item_part_and_child_conflict: '同一行不能同时引用物料和子 BOM',
+      dnp: 'DNP（不贴片）',
+      disabled: '已停用',
+      expansion_node_limit_exceeded: '展开节点超过限制',
+      expansion_time_limit_exceeded: '展开计算超过时间限制',
     }[reason] ?? reason
   )
+}
+
+export function bomTypeLabel(value: string): string {
+  return (
+    {
+      pcb: 'PCB',
+      board: '单板',
+      module: '模块',
+      system: '整机',
+      generic: '通用',
+    }[value] ?? value
+  )
+}
+
+export function bomStatusLabel(value: string): string {
+  return { active: '启用', archived: '已归档' }[value] ?? value
+}
+
+export function designatorCountLabel(count: number): string {
+  return `${count} 个位号`
+}
+
+export function bomDiffFieldLabel(field: string): string {
+  return (
+    {
+      part_id: '匹配物料',
+      child_bom_version_id: '子 BOM 版本',
+      quantity: '数量',
+      unit: '单位',
+      dnp: 'DNP',
+      enabled: '启用状态',
+      designators: '位号',
+      raw_internal_code: '原始内部编号',
+      raw_manufacturer: '原始制造商',
+      raw_mpn: '原始型号',
+      raw_name: '原始名称',
+      raw_package: '原始封装',
+      raw_description: '原始描述',
+      raw_supplier: '原始供应商',
+      raw_supplier_sku: '原始供应商料号',
+      note: '备注',
+      source: '数据来源',
+      line_no: '源行号',
+      part: '匹配物料',
+    }[field] ?? field
+  )
+}
+
+export function bomDiffChangeLabel(change: string): string {
+  return { added: '新增', removed: '删除', changed: '变更' }[change] ?? change
 }
 
 export function lowStockSkipReasonLabel(reason: string): string {
@@ -284,6 +345,23 @@ export function importIssueLabel(code: string): string {
       no_part_match: '未匹配到物料',
       unit_incompatible: 'BOM 单位与物料单位不兼容',
       unit_conversion_required: 'BOM 单位与物料单位不同，需要换算',
+      package_mismatch: '封装与匹配物料不一致，需人工确认',
+      supplier_not_found: '供应商不存在',
+      supplier_sku_not_found: '未找到该供应商料号',
+      supplier_sku_ambiguous: '供应商料号匹配到多个物料',
+      ambiguous_supplier_sku: '供应商料号匹配到多条渠道，需人工确认',
+      supplier_sku_conflict: '供应商料号与行内其他标识冲突',
+      ambiguous_existing_match: 'BOM 现有明细匹配到多行，无法自动更新',
+      duplicate_import_match: '同一现有明细被多行重复匹配',
+      line_no_invalid: '源行号无效',
+      enabled_invalid: '启用状态值无效',
+      bom_version_conflict: 'BOM 版本已在预览后被修改，请重新预览',
+      sheet_not_found: '工作表不存在',
+      import_template_not_found: '导入模板不存在',
+      invalid_field_mapping: '字段映射无效',
+      invalid_import_options: '导入选项无效',
+      bom_import_row_invalid: 'BOM 导入行已失效，请重新预览',
+      bom_import_subassembly_row: '子 BOM 行不能通过 BOM 导入更新',
     }[code] ?? code
   )
 }

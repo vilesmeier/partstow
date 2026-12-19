@@ -14,6 +14,10 @@ from app.api.deps import (
 from app.core.context import ServiceContext
 from app.core.schemas import Page
 from app.modules.ai.schemas import (
+    AiBomDiffSummaryRequest,
+    AiBomItemCandidateRequest,
+    AiBomShortageSummaryRequest,
+    AiBomSummaryResponse,
     AiCompareSummaryRequest,
     AiCompareSummaryResponse,
     AiConnectionTestResult,
@@ -21,6 +25,7 @@ from app.modules.ai.schemas import (
     AiExtractionApplyRequest,
     AiExtractionCandidateUpdate,
     AiExtractionCandidateView,
+    AiImportSummaryRequest,
     AiJobDetail,
     AiJobView,
     AiPartCandidateRequest,
@@ -31,7 +36,11 @@ from app.modules.ai.schemas import (
     AiSearchResponse,
 )
 from app.modules.ai.service import AiService
-from app.modules.auth.permissions import PERMISSION_MATERIAL_EDIT, PERMISSION_SYSTEM_ADMIN
+from app.modules.auth.permissions import (
+    PERMISSION_BOM_WRITE,
+    PERMISSION_MATERIAL_EDIT,
+    PERMISSION_SYSTEM_ADMIN,
+)
 from app.modules.material.schemas import PartDetail
 
 router = APIRouter(prefix="/ai", tags=["ai"])
@@ -199,3 +208,42 @@ def compare_summary(
     ctx: Annotated[ServiceContext, Depends(get_service_context)],
 ) -> AiCompareSummaryResponse:
     return _service(request).compare_summary(ctx, payload)
+
+
+@router.post("/bom-diff-summary", response_model=AiBomSummaryResponse)
+def bom_diff_summary(
+    payload: AiBomDiffSummaryRequest,
+    request: Request,
+    ctx: Annotated[ServiceContext, Depends(get_service_context)],
+) -> AiBomSummaryResponse:
+    return _service(request).bom_diff_summary(ctx, payload)
+
+
+@router.post("/bom-shortage-summary", response_model=AiBomSummaryResponse)
+def bom_shortage_summary(
+    payload: AiBomShortageSummaryRequest,
+    request: Request,
+    ctx: Annotated[ServiceContext, Depends(get_service_context)],
+) -> AiBomSummaryResponse:
+    return _service(request).bom_shortage_summary(ctx, payload)
+
+
+@router.post("/import-summary", response_model=AiBomSummaryResponse)
+def import_summary(
+    payload: AiImportSummaryRequest,
+    request: Request,
+    ctx: Annotated[ServiceContext, Depends(get_service_context)],
+) -> AiBomSummaryResponse:
+    return _service(request).import_summary(ctx, payload)
+
+
+@router.post(
+    "/bom-item-candidates",
+    dependencies=[Depends(require_permission(PERMISSION_BOM_WRITE))],
+)
+def create_bom_item_candidate_job(
+    payload: AiBomItemCandidateRequest,
+    request: Request,
+    ctx: Annotated[ServiceContext, Depends(get_service_context)],
+) -> AiJobView:
+    return _service(request).bom_item_candidate_job(ctx, payload)

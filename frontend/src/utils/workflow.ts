@@ -145,6 +145,17 @@ export interface BomImportRowData {
   raw_mpn: string | null
   raw_name: string | null
   raw_package: string | null
+  raw_description: string | null
+  raw_supplier: string | null
+  raw_supplier_sku: string | null
+  note: string | null
+  source: string | null
+  line_no: number | null
+  dnp: boolean
+  enabled: boolean
+  existing_item_id: string | null
+  changed_fields: string[]
+  changed: boolean
   candidates: BomImportCandidateView[]
 }
 
@@ -192,6 +203,19 @@ export function parseBomImportRowData(data: unknown): BomImportRowData | null {
     raw_mpn: optionalString(record.raw_mpn),
     raw_name: optionalString(record.raw_name),
     raw_package: optionalString(record.raw_package),
+    raw_description: optionalString(record.raw_description),
+    raw_supplier: optionalString(record.raw_supplier),
+    raw_supplier_sku: optionalString(record.raw_supplier_sku),
+    note: optionalString(record.note),
+    source: optionalString(record.source),
+    line_no: optionalNumber(record.line_no),
+    dnp: record.dnp === true,
+    enabled: record.enabled !== false,
+    existing_item_id: optionalString(record.existing_item_id),
+    changed_fields: Array.isArray(record.changed_fields)
+      ? record.changed_fields.filter((field): field is string => typeof field === 'string')
+      : [],
+    changed: record.changed === true,
     candidates,
   }
 }

@@ -7,15 +7,27 @@ import unicodedata
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.errors import DomainValidationError
 from app.core.units import normalize_unit, parse_scaled
-from app.models import Manufacturer, Part
+from app.models import Manufacturer, Part, Supplier, SupplierPart
 from app.modules.material.service import normalize_mpn
 
 _DESIGNATOR_SPLIT = re.compile(r"[\s,;]+")
+_DESIGNATOR_RANGE = re.compile(
+    r"^(?P<prefix>[A-Za-z_]+)(?P<start>\d+)\s*(?:-|\.\.|~|\N{EN DASH}|\N{EM DASH})\s*"
+    r"(?P<end_prefix>[A-Za-z_]+)?(?P<end>\d+)$"
+)
+MAX_BOM_DESIGNATORS = 500
+MAX_BOM_DEPTH = 32
+MAX_BOM_TREE_NODES = 5000
+MAX_BOM_EXPANSION_NODES = 10000
+MAX_BOM_EXPANSION_SECONDS = 5.0
+CHILD_BOM_COUNT_UNITS: frozenset[str] = frozenset(
+    {"pcs", "set", "pair", "assembly", "assy", "ea", "unit"}
+)
 
 
 def normalize_party_name(value: str) -> str:
@@ -30,15 +42,74 @@ def normalize_designators(value: str | None) -> str | None:
     return cleaned or None
 
 
-def designator_tokens(value: str | None) -> list[str]:
+def expand_designator_values(value: str | None, *, strict: bool = False) -> list[str]:
     if not value:
         return []
-    tokens = [
-        unicodedata.normalize("NFKC", token).upper()
-        for token in _DESIGNATOR_SPLIT.split(value.strip())
-        if token
-    ]
+    tokens: list[str] = []
+    for raw in _DESIGNATOR_SPLIT.split(unicodedata.normalize("NFKC", value).strip()):
+        if not raw:
+            continue
+        match = _DESIGNATOR_RANGE.match(raw)
+        if match is None:
+            tokens.append(raw.upper())
+            continue
+        prefix = match.group("prefix").upper()
+        end_prefix = (match.group("end_prefix") or prefix).upper()
+        if end_prefix != prefix:
+            if strict:
+                raise DomainValidationError(
+                    "Designator range prefixes do not match",
+                    code="invalid_designator_range",
+                    details={"designator": raw},
+                )
+            tokens.append(raw.upper())
+            continue
+        start_text = match.group("start")
+        end_text = match.group("end")
+        start = int(start_text)
+        end = int(end_text)
+        if end < start:
+            if strict:
+                raise DomainValidationError(
+                    "Designator range end must not be lower than its start",
+                    code="invalid_designator_range",
+                    details={"designator": raw},
+                )
+            tokens.append(raw.upper())
+            continue
+        width = (
+            max(len(start_text), len(end_text))
+            if (
+                (len(start_text) > 1 and start_text.startswith("0"))
+                or (len(end_text) > 1 and end_text.startswith("0"))
+            )
+            else 0
+        )
+        for number in range(start, end + 1):
+            digits = str(number).zfill(width) if width else str(number)
+            tokens.append(f"{prefix}{digits}")
     return tokens
+
+
+def designator_tokens(value: str | None) -> list[str]:
+    tokens = expand_designator_values(value, strict=False)
+    if len(tokens) > MAX_BOM_DESIGNATORS:
+        return tokens[:MAX_BOM_DESIGNATORS]
+    return tokens
+
+
+def _natural_designator_key(token: str) -> tuple[tuple[int, object], ...]:
+    parts = re.split(r"(\d+)", token)
+    return tuple((0, int(part)) if part.isdigit() else (1, part) for part in parts if part)
+
+
+def designator_list(value: str | None) -> list[str]:
+    unique = list(dict.fromkeys(designator_tokens(value)))
+    return sorted(unique, key=_natural_designator_key)
+
+
+def designator_count(value: str | None) -> int:
+    return len(designator_list(value))
 
 
 def has_duplicate_designators(value: str | None) -> bool:
@@ -47,12 +118,22 @@ def has_duplicate_designators(value: str | None) -> bool:
 
 
 def validate_designators(value: str | None, *, exclude_tokens: set[str] | None = None) -> None:
-    if has_duplicate_designators(value):
+    try:
+        tokens = expand_designator_values(value, strict=True)
+    except DomainValidationError:
+        raise
+    if len(tokens) > MAX_BOM_DESIGNATORS:
+        raise DomainValidationError(
+            f"A BOM row may list at most {MAX_BOM_DESIGNATORS} designators",
+            code="designators_too_many",
+        )
+    normalized_tokens = [token.upper() for token in tokens]
+    if len(normalized_tokens) != len(set(normalized_tokens)):
         raise DomainValidationError(
             "Designators must not contain duplicates",
             code="duplicate_bom_designator",
         )
-    overlap = set(designator_tokens(value)) & (exclude_tokens or set())
+    overlap = set(normalized_tokens) & (exclude_tokens or set())
     if overlap:
         raise DomainValidationError(
             "Designators are already used in this BOM version",
@@ -70,6 +151,15 @@ def clean_unit(value: str | None, *, field: str = "unit") -> str | None:
     if len(unit) > 32:
         raise DomainValidationError(f"{field} must be at most 32 characters")
     return unit
+
+
+def validate_child_bom_unit(unit: str) -> None:
+    if normalize_unit(unit).casefold() not in CHILD_BOM_COUNT_UNITS:
+        raise DomainValidationError(
+            "A sub-BOM reference uses a count unit such as pcs or assembly",
+            code="child_bom_unit_invalid",
+            details={"unit": unit},
+        )
 
 
 def parse_bom_quantity(value: str, scale: int | None = None) -> tuple[int, int]:
@@ -168,18 +258,37 @@ def parts_by_mpn(
     return list(session.scalars(statement).all())
 
 
+def _package_matches(raw_package: str | None, part: Part) -> bool:
+    if not raw_package or not raw_package.strip():
+        return True
+    if not part.package or not part.package.strip():
+        return True
+    return raw_package.strip().casefold() == part.package.strip().casefold()
+
+
 def match_bom_part(
     session: Session,
     *,
     raw_internal_code: str | None,
     raw_manufacturer: str | None,
     raw_mpn: str | None,
+    raw_package: str | None = None,
+    raw_supplier: str | None = None,
+    raw_supplier_sku: str | None = None,
 ) -> BomMatchResult:
     warnings: list[str] = []
     internal_part = find_part_by_internal_code(session, raw_internal_code)
     if raw_internal_code and raw_internal_code.strip() and internal_part is None:
         warnings.append("internal_code_not_found")
     if internal_part is not None:
+        if not _package_matches(raw_package, internal_part):
+            warnings.append("package_mismatch")
+            return BomMatchResult(
+                part=None,
+                candidates=[internal_part],
+                warnings=warnings,
+                matched_by=None,
+            )
         return BomMatchResult(
             part=internal_part,
             candidates=[],
@@ -202,13 +311,69 @@ def match_bom_part(
         if raw_manufacturer and raw_manufacturer.strip() and manufacturer is not None:
             manufacturer_candidates = candidates
             if len(manufacturer_candidates) == 1:
-                matched_part = manufacturer_candidates[0]
-                matched_by = "manufacturer_mpn"
-                candidates = []
+                candidate = manufacturer_candidates[0]
+                if _package_matches(raw_package, candidate):
+                    matched_part = candidate
+                    matched_by = "manufacturer_mpn"
+                    candidates = []
+                else:
+                    warnings.append("package_mismatch")
             elif len(manufacturer_candidates) > 1:
                 warnings.append("ambiguous_manufacturer_mpn")
         elif not (raw_manufacturer and raw_manufacturer.strip()):
             warnings.append("manufacturer_required")
+
+    if matched_part is None and (raw_supplier_sku or "").strip():
+        supplier_parts: list[tuple[SupplierPart, Supplier]] = []
+        supplier_name = (raw_supplier or "").strip()
+        sku = (raw_supplier_sku or "").strip().casefold()
+        if supplier_name:
+            supplier = session.scalar(
+                select(Supplier).where(
+                    Supplier.normalized_name == normalize_party_name(supplier_name)
+                )
+            )
+            if supplier is None:
+                warnings.append("supplier_not_found")
+            else:
+                supplier_parts = list(
+                    session.execute(
+                        select(SupplierPart, Supplier)
+                        .join(Supplier, Supplier.id == SupplierPart.supplier_id)
+                        .where(SupplierPart.supplier_id == supplier.id)
+                        .where(func.lower(SupplierPart.sku) == sku)
+                    ).all()
+                )
+        else:
+            supplier_parts = list(
+                session.execute(
+                    select(SupplierPart, Supplier)
+                    .join(Supplier, Supplier.id == SupplierPart.supplier_id)
+                    .where(func.lower(SupplierPart.sku) == sku)
+                ).all()
+            )
+        if len(supplier_parts) == 1:
+            supplier_part, _supplier = supplier_parts[0]
+            part = session.scalar(
+                select(Part)
+                .options(joinedload(Part.manufacturer))
+                .where(
+                    Part.id == supplier_part.part_id,
+                    Part.status != "archived",
+                )
+            )
+            if part is not None:
+                if _package_matches(raw_package, part):
+                    matched_part = part
+                    matched_by = "supplier_sku"
+                    candidates = []
+                else:
+                    warnings.append("package_mismatch")
+                    candidates = [part]
+        elif len(supplier_parts) > 1:
+            warnings.append("ambiguous_supplier_sku")
+        elif supplier_name:
+            warnings.append("supplier_sku_not_found")
 
     if matched_part is None:
         if candidates:
@@ -218,7 +383,7 @@ def match_bom_part(
     return BomMatchResult(
         part=matched_part,
         candidates=candidates,
-        warnings=warnings,
+        warnings=list(dict.fromkeys(warnings)),
         matched_by=matched_by,
     )
 
@@ -229,12 +394,18 @@ def candidates_for_unmatched_item(
     raw_internal_code: str | None,
     raw_manufacturer: str | None,
     raw_mpn: str | None,
+    raw_package: str | None = None,
+    raw_supplier: str | None = None,
+    raw_supplier_sku: str | None = None,
 ) -> list[Part]:
     result = match_bom_part(
         session,
         raw_internal_code=raw_internal_code,
         raw_manufacturer=raw_manufacturer,
         raw_mpn=raw_mpn,
+        raw_package=raw_package,
+        raw_supplier=raw_supplier,
+        raw_supplier_sku=raw_supplier_sku,
     )
     candidates: list[Part] = []
     if result.part is not None:

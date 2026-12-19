@@ -1,6 +1,6 @@
 # PartStow — 配置参考
 
-> 状态：V1.0.0 Stable 已在开发树实现；新增外部 Provider 凭据与调优配置。所有 `PARTSTOW_*` 变量由 `backend/app/core/config.py` 在启动时校验；配置无效时应用拒绝启动，不会静默回退。`.env` 示例见仓库根目录 `.env.example`，不得提交真实密钥。
+> 状态：V1.2.0 BOM Engineering 开发树已实现；外部 Provider、AI/MCP/Webhook 配置沿用 v1.0.0/v1.1.0，v1.2.0 **未新增配置项或环境变量**。所有 `PARTSTOW_*` 变量由 `backend/app/core/config.py` 在启动时校验；配置无效时应用拒绝启动，不会静默回退。`.env` 示例见仓库根目录 `.env.example`，不得提交真实密钥。
 
 ## 1. 基本配置
 

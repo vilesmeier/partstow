@@ -4,8 +4,10 @@ import {
   NAlert,
   NButton,
   NInput,
+  NInputNumber,
   NModal,
   NSelect,
+  NSwitch,
   useDialog,
   useMessage,
 } from 'naive-ui'
@@ -18,18 +20,28 @@ import {
   projectsApi,
 } from '@/api/endpoints'
 import type {
+  BomChildVersionRef,
   BomItemView,
+  BomType,
   BomVersionDetail,
   BomView,
   ProjectDetail,
+  ProjectOwnerOptionView,
 } from '@/api/types'
 import ErrorAlert from '@/components/ErrorAlert.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import PartSelect from '@/components/PartSelect.vue'
 import StatusTag from '@/components/StatusTag.vue'
+import BomBatchEditModal from '@/components/project/BomBatchEditModal.vue'
+import BomDiffModal from '@/components/project/BomDiffModal.vue'
 import BomShortagePanel from '@/components/project/BomShortagePanel.vue'
+import BomTreePanel from '@/components/project/BomTreePanel.vue'
+import BomUpgradePanel from '@/components/project/BomUpgradePanel.vue'
+import BomValidationPanel from '@/components/project/BomValidationPanel.vue'
+import BomWhereUsedPanel from '@/components/project/BomWhereUsedPanel.vue'
 import { useAuthStore } from '@/stores/auth'
 import {
+  bomTypeLabel,
   bomVersionStateLabel,
   formatDateTime,
   formatQuantity,
@@ -45,6 +57,7 @@ const auth = useAuthStore()
 
 const canWrite = computed(() => auth.hasPermission('bom.write'))
 const canPurchase = computed(() => auth.hasPermission('purchase.write'))
+const canEditPart = computed(() => auth.hasPermission('material.edit'))
 
 const bomId = computed(() => String(route.params.id ?? ''))
 const bom = ref<BomView | null>(null)
@@ -88,9 +101,37 @@ const copyOptions = computed(() =>
 
 const bomCsvHref = computed(() => bomExportUrl('csv'))
 const bomXlsxHref = computed(() => bomExportUrl('xlsx'))
+const bomExplodedCsvHref = computed(() => bomHierarchyExportUrl('csv'))
+const bomExplodedXlsxHref = computed(() => bomHierarchyExportUrl('xlsx'))
+const bomLeafCsvHref = computed(() => bomUsageExportUrl('bom-exploded', 'csv'))
+const bomLeafXlsxHref = computed(() => bomUsageExportUrl('bom-exploded', 'xlsx'))
+const bomAggregateCsvHref = computed(() => bomUsageExportUrl('bom-aggregate', 'csv'))
+const bomAggregateXlsxHref = computed(() => bomUsageExportUrl('bom-aggregate', 'xlsx'))
+
+const diffOpen = ref(false)
+const batchOpen = ref(false)
+const exportPlannedQuantity = ref<number | null>(1)
 
 function bomExportUrl(format: 'csv' | 'xlsx'): string {
   return exportUrl('bom', { bom_version_id: selectedVersionId.value ?? undefined, format })
+}
+
+function bomHierarchyExportUrl(format: 'csv' | 'xlsx'): string {
+  return exportUrl('bom-hierarchy', {
+    bom_version_id: selectedVersionId.value ?? undefined,
+    format,
+  })
+}
+
+function bomUsageExportUrl(
+  resource: 'bom-exploded' | 'bom-aggregate',
+  format: 'csv' | 'xlsx',
+): string {
+  return exportUrl(resource, {
+    bom_version_id: selectedVersionId.value ?? undefined,
+    planned_quantity: exportPlannedQuantity.value ?? undefined,
+    format,
+  })
 }
 
 function pickDefaultVersion(): string | null {
@@ -182,14 +223,71 @@ async function selectVersion(value: string | null): Promise<void> {
 const bomModalOpen = ref(false)
 const bomError = ref<unknown>(null)
 const savingBom = ref(false)
-const bomForm = reactive({ code: '', name: '' })
+const bomForm = reactive<{
+  code: string
+  name: string
+  description: string
+  bom_type: BomType
+  design_revision: string
+  pcb_revision: string
+  git_url: string
+  eda_url: string
+  doc_url: string
+  maintainer_id: string | null
+}>({
+  code: '',
+  name: '',
+  description: '',
+  bom_type: 'generic',
+  design_revision: '',
+  pcb_revision: '',
+  git_url: '',
+  eda_url: '',
+  doc_url: '',
+  maintainer_id: null,
+})
+const maintainerOptions = ref<ProjectOwnerOptionView[]>([])
+const maintainerLoading = ref(false)
+const maintainerSelectOptions = computed(() =>
+  maintainerOptions.value.map((user) => ({
+    label: `${user.display_name}（${user.username}）`,
+    value: user.id,
+  })),
+)
+const bomTypeOptions: { label: string; value: BomType }[] = [
+  { label: 'PCB', value: 'pcb' },
+  { label: '单板', value: 'board' },
+  { label: '模块', value: 'module' },
+  { label: '整机', value: 'system' },
+  { label: '通用', value: 'generic' },
+]
+
+async function loadMaintainerOptions(): Promise<void> {
+  maintainerLoading.value = true
+  try {
+    maintainerOptions.value = await projectsApi.ownerOptions()
+  } catch {
+    maintainerOptions.value = []
+  } finally {
+    maintainerLoading.value = false
+  }
+}
 
 function openBomEdit(): void {
   if (!bom.value) return
   bomForm.code = bom.value.code
   bomForm.name = bom.value.name
+  bomForm.description = bom.value.description ?? ''
+  bomForm.bom_type = bom.value.bom_type
+  bomForm.design_revision = bom.value.design_revision ?? ''
+  bomForm.pcb_revision = bom.value.pcb_revision ?? ''
+  bomForm.git_url = bom.value.git_url ?? ''
+  bomForm.eda_url = bom.value.eda_url ?? ''
+  bomForm.doc_url = bom.value.doc_url ?? ''
+  bomForm.maintainer_id = bom.value.maintainer_id
   bomError.value = null
   bomModalOpen.value = true
+  void loadMaintainerOptions()
 }
 
 async function saveBom(): Promise<void> {
@@ -204,6 +302,14 @@ async function saveBom(): Promise<void> {
     await bomsApi.update(bom.value.id, {
       code: bomForm.code.trim(),
       name: bomForm.name.trim(),
+      description: bomForm.description.trim() || null,
+      bom_type: bomForm.bom_type,
+      design_revision: bomForm.design_revision.trim() || null,
+      pcb_revision: bomForm.pcb_revision.trim() || null,
+      git_url: bomForm.git_url.trim() || null,
+      eda_url: bomForm.eda_url.trim() || null,
+      doc_url: bomForm.doc_url.trim() || null,
+      maintainer_id: bomForm.maintainer_id,
     })
     message.success('BOM 信息已更新')
     bomModalOpen.value = false
@@ -215,18 +321,58 @@ async function saveBom(): Promise<void> {
   }
 }
 
+function toggleBomArchive(): void {
+  const current = bom.value
+  if (!current || !canWrite.value) return
+  const archiving = current.status !== 'archived'
+  dialog.warning({
+    title: archiving ? '归档 BOM' : '恢复 BOM',
+    content: archiving
+      ? '归档 BOM 后不能新建版本、编辑明细或发布，已发布版本仍可查看、分析缺料和导出。确定归档吗？'
+      : '恢复 BOM 后可重新创建版本和编辑草稿。确定恢复吗？',
+    positiveText: archiving ? '归档' : '恢复',
+    negativeText: '取消',
+    onPositiveClick: async () => {
+      actionError.value = null
+      try {
+        bom.value = archiving
+          ? await bomsApi.archive(current.id)
+          : await bomsApi.unarchive(current.id)
+        message.success(archiving ? 'BOM 已归档' : 'BOM 已恢复')
+      } catch (err) {
+        actionError.value = err
+      }
+    },
+  })
+}
+
 // ------------------------------------------------------------------ version create
 const versionModalOpen = ref(false)
 const versionModalError = ref<unknown>(null)
 const creatingVersion = ref(false)
-const versionForm = reactive<{ version: string; copy_from_version_id: string | null }>({
+const versionForm = reactive<{
+  version: string
+  copy_from_version_id: string | null
+  previous_version_id: string | null
+  note: string
+  design_revision: string
+  doc_url: string
+}>({
   version: '',
   copy_from_version_id: null,
+  previous_version_id: null,
+  note: '',
+  design_revision: '',
+  doc_url: '',
 })
 
 function openVersionModal(): void {
   versionForm.version = ''
   versionForm.copy_from_version_id = selectedVersionId.value
+  versionForm.previous_version_id = selectedVersionId.value
+  versionForm.note = ''
+  versionForm.design_revision = ''
+  versionForm.doc_url = ''
   versionModalError.value = null
   versionModalOpen.value = true
 }
@@ -243,6 +389,10 @@ async function createVersion(): Promise<void> {
     const created = await bomsApi.createVersion(bom.value.id, {
       version: versionForm.version.trim(),
       copy_from_version_id: versionForm.copy_from_version_id,
+      previous_version_id: versionForm.previous_version_id,
+      note: versionForm.note.trim() || null,
+      design_revision: versionForm.design_revision.trim() || null,
+      doc_url: versionForm.doc_url.trim() || null,
     })
     message.success('BOM 版本已创建')
     versionModalOpen.value = false
@@ -304,7 +454,83 @@ function confirmArchiveVersion(): void {
   })
 }
 
+// ------------------------------------------------------------------ version metadata
+const versionEditOpen = ref(false)
+const versionEditError = ref<unknown>(null)
+const savingVersionEdit = ref(false)
+const versionEditForm = reactive({
+  version: '',
+  note: '',
+  design_revision: '',
+  doc_url: '',
+})
+
+function openVersionEdit(): void {
+  if (!version.value) return
+  versionEditForm.version = version.value.version
+  versionEditForm.note = version.value.note ?? ''
+  versionEditForm.design_revision = version.value.design_revision ?? ''
+  versionEditForm.doc_url = version.value.doc_url ?? ''
+  versionEditError.value = null
+  versionEditOpen.value = true
+}
+
+async function saveVersionEdit(): Promise<void> {
+  if (!version.value) return
+  versionEditError.value = null
+  if (!versionEditForm.version.trim()) {
+    message.warning('版本号不能为空')
+    return
+  }
+  savingVersionEdit.value = true
+  try {
+    version.value = await bomVersionsApi.update(version.value.id, {
+      version: versionEditForm.version.trim(),
+      note: versionEditForm.note.trim() || null,
+      design_revision: versionEditForm.design_revision.trim() || null,
+      doc_url: versionEditForm.doc_url.trim() || null,
+      expected_revision: version.value.revision,
+    })
+    message.success('BOM 版本信息已更新')
+    versionEditOpen.value = false
+    await refreshBomSummary()
+  } catch (err) {
+    versionEditError.value = err
+  } finally {
+    savingVersionEdit.value = false
+  }
+}
+
 // ------------------------------------------------------------------ item editor
+const childVersionOptions = ref<BomChildVersionRef[]>([])
+const childVersionLoading = ref(false)
+const childVersionError = ref<unknown>(null)
+
+const childVersionSelectOptions = computed(() =>
+  childVersionOptions.value
+    .filter((option) => option.bom_version_id !== selectedVersionId.value)
+    .map((option) => ({
+      label: `${option.project_code} / ${option.bom_code}@${option.version}（${bomVersionStateLabel(option.state)}）`,
+      value: option.bom_version_id,
+    })),
+)
+
+async function loadChildVersionOptions(): Promise<void> {
+  childVersionLoading.value = true
+  childVersionError.value = null
+  try {
+    childVersionOptions.value = await bomVersionsApi.options({
+      limit: 100,
+      exclude_version_id: selectedVersionId.value ?? undefined,
+    })
+  } catch (err) {
+    childVersionOptions.value = []
+    childVersionError.value = err
+  } finally {
+    childVersionLoading.value = false
+  }
+}
+
 const itemModalOpen = ref(false)
 const itemModalError = ref<unknown>(null)
 const savingItem = ref(false)
@@ -319,7 +545,16 @@ const itemForm = reactive({
   raw_mpn: '',
   raw_name: '',
   raw_package: '',
+  raw_description: '',
+  raw_supplier: '',
+  raw_supplier_sku: '',
+  note: '',
+  source: '',
+  line_no: '',
   sort_order: '',
+  dnp: false,
+  enabled: true,
+  child_bom_version_id: null as string | null,
 })
 const itemActionError = ref<unknown>(null)
 
@@ -334,7 +569,17 @@ function openCreateItem(): void {
   itemForm.raw_mpn = ''
   itemForm.raw_name = ''
   itemForm.raw_package = ''
+  itemForm.raw_description = ''
+  itemForm.raw_supplier = ''
+  itemForm.raw_supplier_sku = ''
+  itemForm.note = ''
+  itemForm.source = ''
+  itemForm.line_no = ''
   itemForm.sort_order = ''
+  itemForm.dnp = false
+  itemForm.enabled = true
+  itemForm.child_bom_version_id = null
+  void loadChildVersionOptions()
   itemModalError.value = null
   itemModalOpen.value = true
 }
@@ -350,10 +595,34 @@ function openEditItem(item: BomItemView): void {
   itemForm.raw_mpn = item.raw_mpn ?? ''
   itemForm.raw_name = item.raw_name ?? ''
   itemForm.raw_package = item.raw_package ?? ''
+  itemForm.raw_description = item.raw_description ?? ''
+  itemForm.raw_supplier = item.raw_supplier ?? ''
+  itemForm.raw_supplier_sku = item.raw_supplier_sku ?? ''
+  itemForm.note = item.note ?? ''
+  itemForm.source = item.source ?? ''
+  itemForm.line_no = item.line_no === null ? '' : String(item.line_no)
   itemForm.sort_order = String(item.sort_order)
+  itemForm.dnp = item.dnp
+  itemForm.enabled = item.enabled
+  itemForm.child_bom_version_id = item.child_bom_version_id
+  void loadChildVersionOptions()
   itemModalError.value = null
   itemModalOpen.value = true
 }
+
+watch(
+  () => itemForm.part_id,
+  (value) => {
+    if (value) itemForm.child_bom_version_id = null
+  },
+)
+
+watch(
+  () => itemForm.child_bom_version_id,
+  (value) => {
+    if (value) itemForm.part_id = null
+  },
+)
 
 function optionalText(value: string): string | null {
   return value.trim() || null
@@ -373,6 +642,14 @@ async function saveItem(): Promise<void> {
     return
   }
   let sortOrder: number | null = null
+  let lineNo: number | null = null
+  if (itemForm.line_no.trim()) {
+    lineNo = Number(itemForm.line_no.trim())
+    if (!Number.isInteger(lineNo) || lineNo < 0) {
+      message.warning('源行号须为不小于 0 的整数')
+      return
+    }
+  }
   if (itemForm.sort_order.trim()) {
     sortOrder = Number(itemForm.sort_order.trim())
     if (!Number.isInteger(sortOrder) || sortOrder < 0) {
@@ -382,6 +659,7 @@ async function saveItem(): Promise<void> {
   }
   const hasIdentification = Boolean(
     itemForm.part_id ||
+      itemForm.child_bom_version_id ||
       itemForm.designators.trim() ||
       itemForm.raw_internal_code.trim() ||
       itemForm.raw_mpn.trim() ||
@@ -393,7 +671,8 @@ async function saveItem(): Promise<void> {
   }
 
   const basePayload = {
-    part_id: itemForm.part_id,
+    part_id: itemForm.child_bom_version_id ? null : itemForm.part_id,
+    child_bom_version_id: itemForm.child_bom_version_id,
     designators: optionalText(itemForm.designators),
     quantity,
     raw_internal_code: optionalText(itemForm.raw_internal_code),
@@ -401,6 +680,15 @@ async function saveItem(): Promise<void> {
     raw_mpn: optionalText(itemForm.raw_mpn),
     raw_name: optionalText(itemForm.raw_name),
     raw_package: optionalText(itemForm.raw_package),
+    raw_description: optionalText(itemForm.raw_description),
+    raw_supplier: optionalText(itemForm.raw_supplier),
+    raw_supplier_sku: optionalText(itemForm.raw_supplier_sku),
+    note: optionalText(itemForm.note),
+    source: optionalText(itemForm.source),
+    line_no: lineNo,
+    dnp: itemForm.dnp,
+    enabled: itemForm.enabled,
+    expected_revision: current.revision,
   }
   savingItem.value = true
   try {
@@ -456,12 +744,26 @@ async function matchCandidate(item: BomItemView, partId: string): Promise<void> 
   if (!current) return
   itemActionError.value = null
   try {
-    await bomVersionsApi.updateItem(current.id, item.id, { part_id: partId })
+    await bomVersionsApi.updateItem(current.id, item.id, {
+      part_id: partId,
+      expected_revision: current.revision,
+    })
     message.success('已匹配候选物料')
     await loadVersion(current.id)
   } catch (err) {
     itemActionError.value = err
   }
+}
+
+function onBatchSaved(updated: BomVersionDetail): void {
+  version.value = updated
+  void refreshBomSummary()
+}
+
+async function reloadCurrentVersion(): Promise<void> {
+  if (!selectedVersionId.value) return
+  await loadVersion(selectedVersionId.value)
+  await refreshBomSummary()
 }
 
 // ------------------------------------------------------------------ snapshot modal
@@ -487,6 +789,19 @@ function snapshotParamValue(
     return formatQuantity(String(param.value), param.value_unit ?? param.base_unit)
   }
   return String(param.value)
+}
+
+function openAiPartForm(item: BomItemView): void {
+  void router.push({
+    name: 'part-new',
+    query: {
+      name: item.raw_name ?? undefined,
+      mpn: item.raw_mpn ?? undefined,
+      description: item.raw_description ?? undefined,
+      package: item.raw_package ?? undefined,
+      supplier_sku: item.raw_supplier_sku ?? undefined,
+    },
+  })
 }
 
 function goImport(): void {
@@ -544,14 +859,22 @@ onMounted(() => {
           返回项目
         </NButton>
         <NButton
-          v-if="canWrite && projectReady && bom"
+          v-if="canWrite && projectReady && bom && bom.status === 'active'"
           size="small"
           @click="openBomEdit"
         >
           编辑 BOM 信息
         </NButton>
         <NButton
-          v-if="canWrite && projectReady && bom"
+          v-if="canWrite && bom"
+          size="small"
+          :secondary="bom.status === 'archived'"
+          @click="toggleBomArchive"
+        >
+          {{ bom.status === 'archived' ? '恢复 BOM' : '归档 BOM' }}
+        </NButton>
+        <NButton
+          v-if="canWrite && projectReady && bom && bom.status === 'active'"
           size="small"
           type="primary"
           @click="openVersionModal"
@@ -577,12 +900,51 @@ onMounted(() => {
       <div v-if="projectArchived" class="ps-hint-box" style="margin-bottom: 12px">
         所属项目已归档：BOM 版本为只读，不能新建版本、编辑明细、发布或归档；可继续查看、分析缺料、导出和转采购申请。
       </div>
+      <div v-if="bom.status === 'archived'" class="ps-hint-box" style="margin-bottom: 12px">
+        该 BOM 已归档：不能新建版本、编辑明细或发布；仍可查看版本、父级引用、子版本升级影响、缺料分析和导出。
+      </div>
       <ErrorAlert
         v-if="projectError"
         :error="projectError"
         title="项目状态加载失败"
         style="margin-bottom: 12px"
       />
+
+      <div class="ps-card">
+        <div class="ps-section-title">
+          <span>BOM 工程信息</span>
+          <StatusTag kind="bomStatus" :value="bom.status" />
+        </div>
+        <dl class="ps-kv">
+          <dt>BOM 类型</dt>
+          <dd>{{ bomTypeLabel(bom.bom_type) }}</dd>
+          <dt>当前版本</dt>
+          <dd>{{ bom.current_version || '—' }}</dd>
+          <dt>设计版本</dt>
+          <dd>{{ bom.design_revision || '—' }}</dd>
+          <dt>PCB 版本</dt>
+          <dd>{{ bom.pcb_revision || '—' }}</dd>
+          <dt>维护人</dt>
+          <dd>{{ bom.maintainer_username || '未指定' }}</dd>
+          <dt>描述</dt>
+          <dd style="white-space: pre-wrap">{{ bom.description || '—' }}</dd>
+          <dt>资料链接</dt>
+          <dd class="ps-wrap">
+            <div v-if="bom.git_url">
+              代码：<a class="ps-link" :href="bom.git_url" target="_blank" rel="noopener noreferrer">{{ bom.git_url }}</a>
+            </div>
+            <div v-if="bom.eda_url">
+              EDA：<a class="ps-link" :href="bom.eda_url" target="_blank" rel="noopener noreferrer">{{ bom.eda_url }}</a>
+            </div>
+            <div v-if="bom.doc_url">
+              文档：<a class="ps-link" :href="bom.doc_url" target="_blank" rel="noopener noreferrer">{{ bom.doc_url }}</a>
+            </div>
+            <span v-if="!bom.git_url && !bom.eda_url && !bom.doc_url" class="ps-muted">—</span>
+          </dd>
+          <dt>创建 / 更新</dt>
+          <dd>{{ formatDateTime(bom.created_at) }} · {{ bom.created_by_username || '—' }} / {{ formatDateTime(bom.updated_at) }}</dd>
+        </dl>
+      </div>
 
       <div class="ps-card">
         <div class="ps-section-title">
@@ -605,6 +967,32 @@ onMounted(() => {
               secondary
             >
               导出 BOM XLSX
+            </NButton>
+            <NButton
+              v-if="selectedVersionId"
+              size="small"
+              tag="a"
+              :href="bomExplodedCsvHref"
+              secondary
+            >
+              导出层级 BOM CSV
+            </NButton>
+            <NButton
+              v-if="selectedVersionId"
+              size="small"
+              tag="a"
+              :href="bomExplodedXlsxHref"
+              secondary
+            >
+              导出层级 BOM XLSX
+            </NButton>
+            <NButton
+              v-if="selectedVersionId && bom.versions.length > 1"
+              size="small"
+              secondary
+              @click="diffOpen = true"
+            >
+              版本差异
             </NButton>
           </div>
         </div>
@@ -654,6 +1042,13 @@ onMounted(() => {
             >
               导入 BOM 明细
             </NButton>
+            <NButton
+              v-if="version && version.state === 'draft' && projectReady"
+              secondary
+              @click="openVersionEdit"
+            >
+              编辑版本信息
+            </NButton>
           </div>
           <ErrorAlert :error="versionError" title="BOM 版本加载失败" style="margin-top: 10px" />
           <div v-if="versionLoading && !version" class="ps-empty">版本加载中…</div>
@@ -671,6 +1066,16 @@ onMounted(() => {
               <span v-if="version.archived_at" class="ps-muted">
                 归档：{{ formatDateTime(version.archived_at) }}
               </span>
+            </div>
+            <div v-if="version.note" class="ps-hint-box" style="margin-top: 10px">
+              版本说明：{{ version.note }}
+            </div>
+            <div class="ps-hint-box" style="margin-top: 10px">
+              上一版本：{{ version.previous_version || '—' }} · 设计版本：
+              {{ version.design_revision || '—' }} · 内容修订号：{{ version.revision }}
+              <template v-if="version.doc_url">
+                · <a class="ps-link" :href="version.doc_url" target="_blank" rel="noopener noreferrer">版本文档</a>
+              </template>
             </div>
             <div
               v-if="version.state !== 'draft'"
@@ -694,14 +1099,25 @@ onMounted(() => {
         <div class="ps-card">
           <div class="ps-section-title">
             <span>BOM 明细（{{ version.items.length }}）</span>
-            <NButton
-              v-if="editingAllowed"
-              size="small"
-              type="primary"
-              @click="openCreateItem"
-            >
-              添加明细
-            </NButton>
+            <div class="ps-row">
+              <NButton
+                v-if="editingAllowed"
+                size="small"
+                secondary
+                type="primary"
+                @click="batchOpen = true"
+              >
+                批量编辑
+              </NButton>
+              <NButton
+                v-if="editingAllowed"
+                size="small"
+                type="primary"
+                @click="openCreateItem"
+              >
+                添加明细
+              </NButton>
+            </div>
           </div>
           <ErrorAlert :error="itemActionError" title="BOM 明细操作失败" style="margin-bottom: 10px" />
           <div v-if="version.items.length" class="ps-table-wrap">
@@ -710,6 +1126,7 @@ onMounted(() => {
                 <tr>
                   <th class="ps-num">排序</th>
                   <th>位号</th>
+                  <th>状态</th>
                   <th class="ps-num">数量 / 单位</th>
                   <th>匹配物料</th>
                   <th>原始字段 / 候选</th>
@@ -720,7 +1137,20 @@ onMounted(() => {
               <tbody>
                 <tr v-for="item in version.items" :key="item.id">
                   <td class="ps-num">{{ item.sort_order }}</td>
-                  <td class="ps-wrap">{{ item.designators || '—' }}</td>
+                  <td class="ps-wrap">
+                    <div>{{ item.designators || '—' }}</div>
+                    <div v-if="item.designator_count" class="ps-muted">
+                      {{ item.designator_count }} 个位号
+                      <template v-if="item.designator_count <= 8">
+                        ：{{ item.designator_list.join(', ') }}
+                      </template>
+                    </div>
+                  </td>
+                  <td>
+                    <StatusTag v-if="item.dnp" kind="custom" value="DNP" />
+                    <StatusTag v-if="!item.enabled" kind="custom" value="停用" />
+                    <span v-if="!item.dnp && item.enabled" class="ps-muted">正常</span>
+                  </td>
                   <td class="ps-num">
                     {{ formatQuantity(item.quantity, item.unit) }}
                     <div class="ps-muted">小数位 {{ item.quantity_scale }}</div>
@@ -742,6 +1172,25 @@ onMounted(() => {
                         基准单位 {{ item.part.base_unit }}
                       </div>
                     </template>
+                    <template v-else-if="item.child_version">
+                      <div>
+                        <RouterLink
+                          class="ps-link"
+                          :to="{
+                            name: 'bom-detail',
+                            params: { id: item.child_version.bom_id },
+                            query: { version: item.child_version.bom_version_id },
+                          }"
+                        >
+                          子 BOM {{ item.child_version.project_code }}/{{
+                            item.child_version.bom_code
+                          }}@{{ item.child_version.version }}
+                        </RouterLink>
+                        <StatusTag kind="bomVersion" :value="item.child_version.state" />
+                      </div>
+                      <div class="ps-muted">{{ item.child_version.bom_name }}</div>
+                      <div class="ps-muted">项目：{{ item.child_version.project_name }}</div>
+                    </template>
                     <span v-else class="ps-muted">未匹配物料</span>
                   </td>
                   <td class="ps-wrap">
@@ -758,17 +1207,33 @@ onMounted(() => {
                     <div v-if="item.raw_package" class="ps-muted">
                       封装：{{ item.raw_package }}
                     </div>
+                    <div v-if="item.raw_description" class="ps-muted">
+                      描述：{{ item.raw_description }}
+                    </div>
+                    <div v-if="item.raw_supplier || item.raw_supplier_sku" class="ps-muted">
+                      供应商：{{ item.raw_supplier || '—' }} / {{ item.raw_supplier_sku || '—' }}
+                    </div>
+                    <div v-if="item.note" class="ps-muted">备注：{{ item.note }}</div>
+                    <div v-if="item.source || item.line_no !== null" class="ps-muted">
+                      来源：{{ item.source || '—' }}<template v-if="item.line_no !== null"> / 行 {{ item.line_no }}</template>
+                    </div>
                     <div
                       v-if="
                         !item.raw_internal_code &&
                         !item.raw_mpn &&
                         !item.raw_manufacturer &&
                         !item.raw_name &&
-                        !item.raw_package
+                        !item.raw_package &&
+                        !item.raw_description &&
+                        !item.raw_supplier &&
+                        !item.raw_supplier_sku
                       "
                       class="ps-muted"
                     >
                       —
+                    </div>
+                    <div v-if="item.warnings.length" class="ps-muted" style="color: var(--ps-warning)">
+                      校验提示：{{ item.warnings.join('、') }}
                     </div>
                     <div
                       v-if="!item.part && item.candidates.length"
@@ -797,6 +1262,14 @@ onMounted(() => {
                         </NButton>
                       </div>
                     </div>
+                    <div v-if="!item.part && canEditPart" style="margin-top: 6px">
+                      <NButton size="tiny" secondary @click="openAiPartForm(item)">
+                        AI 建档 / 候选推荐
+                      </NButton>
+                      <span class="ps-muted" style="margin-left: 6px">
+                        带入原始型号、描述与供应商料号，由 AI 生成候选后人工确认
+                      </span>
+                    </div>
                     <div
                       v-else-if="!item.part"
                       class="ps-muted"
@@ -812,7 +1285,24 @@ onMounted(() => {
                       </NButton>
                       <div class="ps-muted">{{ formatDateTime(item.snapshot.captured_at) }}</div>
                     </template>
-                    <span v-else class="ps-muted">{{ version.state === 'released' ? '未匹配（无快照）' : '发布后生成' }}</span>
+                    <template v-else-if="item.child_snapshot">
+                      <div class="ps-muted">
+                        子 BOM 快照：{{ item.child_snapshot.item_count }} 项 ·
+                        {{ item.child_snapshot.state }}
+                      </div>
+                      <div class="ps-muted">
+                        {{ formatDateTime(item.child_snapshot.captured_at) }}
+                      </div>
+                    </template>
+                    <span v-else class="ps-muted">
+                      {{
+                        version.state === 'released'
+                          ? item.child_bom_version_id
+                            ? '子 BOM（无快照）'
+                            : '未匹配（无快照）'
+                          : '发布后生成'
+                      }}
+                    </span>
                   </td>
                   <td v-if="editingAllowed" class="ps-nowrap">
                     <div class="ps-actions">
@@ -833,11 +1323,61 @@ onMounted(() => {
             <template v-if="editingAllowed">可手动添加明细，或前往导入页批量导入。</template>
           </div>
           <div v-if="editingAllowed" class="ps-hint-box" style="margin-top: 10px">
-            仅草稿版本可编辑明细。位号在同一版本内不可重复；未匹配明细会保留原始字段，并在缺料分析中列为待处理。
+            仅草稿版本可编辑明细。位号在同一版本内不可重复，支持 R1-R3 范围写法；DNP 行保留但不计入缺料需求；
+            子 BOM 只能引用已发布或已归档版本，发布父版本时会锁定子版本并保存快照。未匹配明细会保留原始字段，并在缺料分析中列为待处理。
           </div>
         </div>
 
+        <div class="ps-card" style="margin-top: 0">
+          <div class="ps-section-title">
+            <span>BOM 导出</span>
+            <span class="ps-muted">展开/聚合导出必须指定制作数量；实际用料默认排除 DNP 与停用行</span>
+          </div>
+          <div class="ps-row" style="align-items: flex-end">
+            <div class="ps-field" style="max-width: 180px">
+              <label class="ps-field-label">制作数量</label>
+              <NInputNumber
+                v-model:value="exportPlannedQuantity"
+                :min="1"
+                :precision="0"
+                :show-button="false"
+                style="width: 100%"
+              />
+            </div>
+            <NButton size="small" tag="a" :href="bomCsvHref" secondary>原始 BOM CSV</NButton>
+            <NButton size="small" tag="a" :href="bomXlsxHref" secondary>原始 BOM XLSX</NButton>
+            <NButton size="small" tag="a" :href="bomExplodedCsvHref" secondary>层级 BOM CSV</NButton>
+            <NButton size="small" tag="a" :href="bomExplodedXlsxHref" secondary>层级 BOM XLSX</NButton>
+            <NButton size="small" tag="a" :href="bomLeafCsvHref" secondary>展开 BOM CSV</NButton>
+            <NButton size="small" tag="a" :href="bomLeafXlsxHref" secondary>展开 BOM XLSX</NButton>
+            <NButton size="small" tag="a" :href="bomAggregateCsvHref" secondary>聚合 CSV</NButton>
+            <NButton size="small" tag="a" :href="bomAggregateXlsxHref" secondary>聚合 XLSX</NButton>
+          </div>
+        </div>
+
+        <BomValidationPanel :version-id="version.id" :revision="version.revision" />
+        <BomTreePanel :version-id="version.id" :revision="version.revision" />
+        <BomWhereUsedPanel :bom-id="bom.id" :version-id="version.id" />
+        <BomUpgradePanel
+          :version-id="version.id"
+          :revision="version.revision"
+          :can-edit="editingAllowed"
+          @saved="reloadCurrentVersion"
+        />
+
         <BomShortagePanel :version-id="version.id" :can-convert="canPurchase" />
+
+        <BomBatchEditModal
+          v-model:show="batchOpen"
+          :version="version"
+          @saved="onBatchSaved"
+        />
+        <BomDiffModal
+          v-model:show="diffOpen"
+          :version-id="version.id"
+          :current-version="version.version"
+          :versions="bom?.versions ?? []"
+        />
       </template>
     </template>
 
@@ -857,6 +1397,49 @@ onMounted(() => {
         <div class="ps-field">
           <label class="ps-field-label">BOM 名称（必填）</label>
           <NInput v-model:value="bomForm.name" />
+        </div>
+        <div class="ps-field">
+          <label class="ps-field-label">BOM 类型</label>
+          <NSelect v-model:value="bomForm.bom_type" :options="bomTypeOptions" />
+        </div>
+        <div class="ps-field">
+          <label class="ps-field-label">描述</label>
+          <NInput
+            v-model:value="bomForm.description"
+            type="textarea"
+            :autosize="{ minRows: 2, maxRows: 5 }"
+          />
+        </div>
+        <div class="ps-field">
+          <label class="ps-field-label">设计版本</label>
+          <NInput v-model:value="bomForm.design_revision" placeholder="例如 REV-A" />
+        </div>
+        <div class="ps-field">
+          <label class="ps-field-label">PCB 版本</label>
+          <NInput v-model:value="bomForm.pcb_revision" placeholder="例如 PCB-01" />
+        </div>
+        <div class="ps-field">
+          <label class="ps-field-label">维护人</label>
+          <NSelect
+            v-model:value="bomForm.maintainer_id"
+            :options="maintainerSelectOptions"
+            :loading="maintainerLoading"
+            clearable
+            filterable
+            placeholder="未指定"
+          />
+        </div>
+        <div class="ps-field">
+          <label class="ps-field-label">代码仓库链接</label>
+          <NInput v-model:value="bomForm.git_url" placeholder="https://…" />
+        </div>
+        <div class="ps-field">
+          <label class="ps-field-label">EDA 工程链接</label>
+          <NInput v-model:value="bomForm.eda_url" placeholder="https://…" />
+        </div>
+        <div class="ps-field">
+          <label class="ps-field-label">文档链接</label>
+          <NInput v-model:value="bomForm.doc_url" placeholder="https://…" />
         </div>
         <div class="ps-actions" style="justify-content: flex-end">
           <NButton :disabled="savingBom" @click="bomModalOpen = false">取消</NButton>
@@ -887,13 +1470,82 @@ onMounted(() => {
             clearable
           />
           <span class="ps-muted">
-            选择后会将来源版本的明细复制到新草稿版本（不含发布快照）。
+            选择后会将来源版本的明细复制到新草稿版本，并保留历史发布快照与原明细身份（修订已发布版本后仍可追溯）。
           </span>
+        </div>
+        <div class="ps-field">
+          <label class="ps-field-label">上一版本（可选）</label>
+          <NSelect
+            v-model:value="versionForm.previous_version_id"
+            :options="copyOptions"
+            placeholder="不指定"
+            clearable
+          />
+        </div>
+        <div class="ps-field">
+          <label class="ps-field-label">版本设计版本（可选）</label>
+          <NInput v-model:value="versionForm.design_revision" placeholder="例如 REV-B" />
+        </div>
+        <div class="ps-field">
+          <label class="ps-field-label">版本文档链接（可选）</label>
+          <NInput v-model:value="versionForm.doc_url" placeholder="https://…" />
+        </div>
+        <div class="ps-field">
+          <label class="ps-field-label">版本说明（可选）</label>
+          <NInput
+            v-model:value="versionForm.note"
+            type="textarea"
+            :autosize="{ minRows: 2, maxRows: 4 }"
+            placeholder="例如 增加保护电路、替换停产器件"
+          />
         </div>
         <div class="ps-actions" style="justify-content: flex-end">
           <NButton :disabled="creatingVersion" @click="versionModalOpen = false">取消</NButton>
           <NButton type="primary" :loading="creatingVersion" @click="createVersion">
             创建
+          </NButton>
+        </div>
+      </div>
+    </NModal>
+
+    <NModal
+      v-model:show="versionEditOpen"
+      preset="card"
+      title="编辑 BOM 版本信息"
+      :style="{ width: 'min(520px, calc(100vw - 24px))' }"
+      :mask-closable="!savingVersionEdit"
+    >
+      <div class="ps-stack" style="gap: 12px">
+        <ErrorAlert :error="versionEditError" title="保存版本信息失败" />
+        <div class="ps-field">
+          <label class="ps-field-label">版本号（必填）</label>
+          <NInput v-model:value="versionEditForm.version" />
+        </div>
+        <div class="ps-field">
+          <label class="ps-field-label">版本设计版本（可选）</label>
+          <NInput v-model:value="versionEditForm.design_revision" />
+        </div>
+        <div class="ps-field">
+          <label class="ps-field-label">版本文档链接（可选）</label>
+          <NInput v-model:value="versionEditForm.doc_url" placeholder="https://…" />
+        </div>
+        <div class="ps-field">
+          <label class="ps-field-label">版本说明（可选）</label>
+          <NInput
+            v-model:value="versionEditForm.note"
+            type="textarea"
+            :autosize="{ minRows: 2, maxRows: 5 }"
+          />
+        </div>
+        <div class="ps-hint-box">
+          只有草稿版本可以修改版本号与说明；发布后版本内容与元数据均锁定，仅可归档。
+        </div>
+        <div class="ps-actions" style="justify-content: flex-end">
+          <NButton :disabled="savingVersionEdit" @click="versionEditOpen = false">
+            取消
+          </NButton>
+          <NButton type="primary" :loading="savingVersionEdit" @click="saveVersionEdit">
+            保存
           </NButton>
         </div>
       </div>
@@ -910,12 +1562,48 @@ onMounted(() => {
         <ErrorAlert :error="itemModalError" title="保存 BOM 明细失败" />
         <div class="ps-form-grid">
           <div class="ps-field ps-span-2">
-            <label class="ps-field-label">匹配物料（可选；清空可取消匹配）</label>
-            <PartSelect v-model="itemForm.part_id" placeholder="搜索物料编号或名称" />
+            <label class="ps-field-label">
+              匹配物料（可选；选择子 BOM 或清空可取消匹配）
+            </label>
+            <PartSelect
+              v-model="itemForm.part_id"
+              placeholder="搜索物料编号或名称"
+              :disabled="Boolean(itemForm.child_bom_version_id)"
+            />
+          </div>
+          <div class="ps-field ps-span-2">
+            <label class="ps-field-label">
+              子 BOM 版本（可选；只能选择已发布或已归档版本）
+            </label>
+            <NSelect
+              v-model:value="itemForm.child_bom_version_id"
+              :options="childVersionSelectOptions"
+              :loading="childVersionLoading"
+              clearable
+              filterable
+              placeholder="搜索子 BOM 版本或留空"
+            />
+            <ErrorAlert
+              v-if="childVersionError"
+              :error="childVersionError"
+              title="子 BOM 版本选项加载失败"
+            />
+          </div>
+          <div class="ps-field ps-span-2">
+            <label class="ps-field-label">DNP（Do Not Populate，不贴片）与启用状态</label>
+            <div class="ps-row">
+              <NSwitch v-model:value="itemForm.dnp" />
+              <span class="ps-muted">DNP 不计入缺料需求</span>
+              <NSwitch v-model:value="itemForm.enabled" />
+              <span class="ps-muted">启用明细（停用行不计入缺料需求）</span>
+            </div>
           </div>
           <div class="ps-field">
             <label class="ps-field-label">位号</label>
-            <NInput v-model:value="itemForm.designators" placeholder="例如 C1, C2, C3" />
+            <NInput
+              v-model:value="itemForm.designators"
+              placeholder="例如 C1, C2, C3 或 R1-R3"
+            />
           </div>
           <div class="ps-field">
             <label class="ps-field-label">数量（必填）</label>
@@ -949,10 +1637,35 @@ onMounted(() => {
             <label class="ps-field-label">原始封装</label>
             <NInput v-model:value="itemForm.raw_package" />
           </div>
+          <div class="ps-field">
+            <label class="ps-field-label">原始描述</label>
+            <NInput v-model:value="itemForm.raw_description" />
+          </div>
+          <div class="ps-field">
+            <label class="ps-field-label">原始供应商</label>
+            <NInput v-model:value="itemForm.raw_supplier" />
+          </div>
+          <div class="ps-field">
+            <label class="ps-field-label">原始供应商料号</label>
+            <NInput v-model:value="itemForm.raw_supplier_sku" />
+          </div>
+          <div class="ps-field">
+            <label class="ps-field-label">数据来源</label>
+            <NInput v-model:value="itemForm.source" placeholder="例如 Altium / KiCad" />
+          </div>
+          <div class="ps-field">
+            <label class="ps-field-label">源行号</label>
+            <NInput v-model:value="itemForm.line_no" placeholder="可选，非负整数" />
+          </div>
+          <div class="ps-field ps-span-2">
+            <label class="ps-field-label">备注</label>
+            <NInput v-model:value="itemForm.note" placeholder="不影响计算，可记录工程说明" />
+          </div>
         </div>
         <div class="ps-hint-box">
-          未匹配时必须至少保留一个原始标识字段（编号、型号或名称）。数量使用十进制字符串，最多 9 位小数。
-          单位与物料基准单位不一致时，缺料分析会尝试按单位族精确换算。
+          未匹配物料或子 BOM 时必须至少保留一个原始标识字段（编号、型号或名称）。数量使用十进制字符串，最多 9 位小数。
+          位号支持逗号/空格分隔和 R1-R3 范围写法。子 BOM 只能引用已发布或已归档版本，计量单位为 pcs/assembly 等计数单位。
+          选择子 BOM 时会自动清除物料匹配。单位与物料基准单位不一致时，缺料分析会尝试按单位族精确换算。
         </div>
         <div class="ps-actions" style="justify-content: flex-end">
           <NButton :disabled="savingItem" @click="itemModalOpen = false">取消</NButton>

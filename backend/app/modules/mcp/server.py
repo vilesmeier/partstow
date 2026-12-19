@@ -34,6 +34,7 @@ from app.modules.comparison.service import PartComparisonService
 from app.modules.inventory.service import InventoryService
 from app.modules.material.part_service import PartService
 from app.modules.material.schemas import ParameterFilter
+from app.modules.project.schemas import BomPlanRequest, BomPlanRootInput
 from app.modules.project.service import ProjectService
 from app.modules.purchase.service import PurchaseService
 from app.modules.system.service import get_setting_value
@@ -71,6 +72,11 @@ class McpParameterFilter(BaseModel):
     min: str | None = Field(default=None, max_length=64, description="Minimum value")
     max: str | None = Field(default=None, max_length=64, description="Maximum value")
     unit: str | None = Field(default=None, max_length=32, description="Unit for min/max")
+
+
+class McpBomPlanRoot(BaseModel):
+    bom_version_id: str = Field(min_length=1, max_length=36)
+    planned_quantity: int = Field(ge=1, le=2_147_483_647)
 
 
 def mcp_is_enabled(database: Database, settings: Settings) -> bool:
@@ -625,6 +631,104 @@ def build_mcp_runtime(
         return projects.get_shortage(bom_version_id, planned_quantity).model_dump(mode="json")
 
     @guarded_tool(
+        "compare_bom_versions",
+        "projects:read",
+        "Compare two BOM versions and return row changes plus exploded requirement impact.",
+    )
+    def compare_bom_versions(
+        version_id: str,
+        other_version_id: str,
+        planned_quantity: int = 1,
+    ) -> dict[str, Any]:
+        return projects.get_version_diff(version_id, other_version_id, planned_quantity).model_dump(
+            mode="json"
+        )
+
+    @guarded_tool(
+        "get_bom_tree",
+        "projects:read",
+        "Get the multi-level BOM tree with fixed child versions and per-root quantities.",
+    )
+    def get_bom_tree(bom_version_id: str, planned_quantity: int | None = None) -> dict[str, Any]:
+        return projects.get_tree(bom_version_id, planned_quantity).model_dump(mode="json")
+
+    @guarded_tool(
+        "explode_bom",
+        "projects:read",
+        "Explode effective leaf requirements and their complete source paths.",
+    )
+    def explode_bom(bom_version_id: str, planned_quantity: int = 1) -> dict[str, Any]:
+        result = projects.get_shortage(bom_version_id, planned_quantity)
+        return {
+            "bom_version_id": result.bom_version_id,
+            "planned_quantity": result.planned_quantity,
+            "is_multi_level": result.is_multi_level,
+            "calculated_at": result.calculated_at.isoformat(),
+            "parts": [
+                {
+                    "part_id": part.part_id,
+                    "internal_code": part.internal_code,
+                    "name": part.name,
+                    "base_unit": part.base_unit,
+                    "quantity_scale": part.quantity_scale,
+                    "requirement": part.requirement,
+                    "designators": part.designators,
+                    "sources": [source.model_dump(mode="json") for source in part.sources],
+                }
+                for part in result.parts
+            ],
+            "pending": [item.model_dump(mode="json") for item in result.pending],
+            "excluded": [item.model_dump(mode="json") for item in result.excluded],
+        }
+
+    @guarded_tool(
+        "get_bom_usage",
+        "projects:read",
+        "List parent BOM references for a BOM (or one version), including indirect parents.",
+    )
+    def get_bom_usage(
+        bom_id: str,
+        version_id: str | None = None,
+        project_id: str | None = None,
+        state: str | None = None,
+        include_indirect: bool = True,
+        page: int = 1,
+        page_size: int = 20,
+    ) -> dict[str, Any]:
+        result = projects.sub_bom_where_used(
+            bom_id,
+            version_id=version_id,
+            page=_page(page, page_size),
+            project_id=project_id,
+            state=state,
+            include_indirect=include_indirect,
+        )
+        return result.model_dump(mode="json")
+
+    @guarded_tool(
+        "analyze_bom_plan",
+        "projects:read",
+        "Analyze a combined plan of one or more root BOM versions and planned quantities.",
+    )
+    def analyze_bom_plan(
+        roots: list[McpBomPlanRoot],
+        confirm_overlap: bool = False,
+    ) -> dict[str, Any]:
+        if not roots or len(roots) > 20:
+            raise ValueError("roots must contain between 1 and 20 BOM plans")
+        request = BomPlanRequest(
+            roots=[
+                BomPlanRootInput(
+                    bom_version_id=root.bom_version_id,
+                    planned_quantity=root.planned_quantity,
+                )
+                for root in roots
+            ],
+            confirm_overlap=confirm_overlap,
+        )
+        return projects.analyze_plan(request).model_dump(mode="json")
+
+    @guarded_tool(
         "list_purchase_orders",
         "purchase:read",
         "List purchase orders with pagination and optional filters.",
@@ -666,10 +770,16 @@ def build_mcp_runtime(
     @guarded_tool(
         "get_part_usage",
         "materials:read",
-        "List project/BOM references for a part.",
+        "List project/BOM where-used references for a part, including sub-BOM paths, DNP and "
+        "designator context.",
     )
-    def get_part_usage(part_id: str) -> dict[str, Any]:
+    def get_part_usage(part_id: str, include_subassemblies: bool = True) -> dict[str, Any]:
         part = parts.get_part(part_id)
+        usage = projects.where_used(
+            part.id,
+            page=_page(1, 50),
+            include_subassemblies=include_subassemblies,
+        )
         return {
             "part_id": part.id,
             "internal_code": part.internal_code,
@@ -677,6 +787,9 @@ def build_mcp_runtime(
             "project_references": [
                 item.model_dump(mode="json") for item in part.project_references
             ],
+            "include_subassemblies": include_subassemblies,
+            "where_used_total": usage.total,
+            "where_used": [item.model_dump(mode="json") for item in usage.items],
         }
 
     # ------------------------------------------------------------------ resources
@@ -735,6 +848,46 @@ def build_mcp_runtime(
         if match is None:
             raise ValueError("BOM version not found")
         return _json_text(projects.get_version(match.id).model_dump(mode="json"))
+
+    @guarded_resource(
+        "partstow://boms/{bom_id}/versions/{base}/diff/{other}",
+        "bom_version_diff",
+        "Difference between two versions of one BOM.",
+        "projects:read",
+    )
+    def resource_bom_version_diff(bom_id: str, base: str, other: str) -> str:
+        bom = projects.get_bom(bom_id)
+        base_match = next((item for item in bom.versions if item.version == base), None)
+        other_match = next((item for item in bom.versions if item.version == other), None)
+        if base_match is None or other_match is None:
+            raise ValueError("BOM version not found")
+        return _json_text(
+            projects.get_version_diff(base_match.id, other_match.id).model_dump(mode="json")
+        )
+
+    @guarded_resource(
+        "partstow://boms/{bom_id}/versions/{version}/tree",
+        "bom_version_tree",
+        "Multi-level BOM tree for one fixed BOM version.",
+        "projects:read",
+    )
+    def resource_bom_version_tree(bom_id: str, version: str) -> str:
+        bom = projects.get_bom(bom_id)
+        match = next((item for item in bom.versions if item.version == version), None)
+        if match is None:
+            raise ValueError("BOM version not found")
+        return _json_text(projects.get_tree(match.id).model_dump(mode="json"))
+
+    @guarded_resource(
+        "partstow://boms/{bom_id}/usage",
+        "bom_usage",
+        "Parent BOM references for a BOM and its versions.",
+        "projects:read",
+    )
+    def resource_bom_usage(bom_id: str) -> str:
+        return _json_text(
+            projects.sub_bom_where_used(bom_id, page=_page(1, 50)).model_dump(mode="json")
+        )
 
     # ------------------------------------------------------------------ prompts
     @guarded_prompt(

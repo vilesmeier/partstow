@@ -48,6 +48,11 @@ const message = useMessage()
 const meta = useMetaStore()
 
 const isEdit = computed(() => route.name === 'part-edit')
+const initialSupplierSku = computed(() =>
+  !isEdit.value && typeof route.query.supplier_sku === 'string'
+    ? route.query.supplier_sku
+    : '',
+)
 const partId = computed(() => String(route.params.id ?? ''))
 
 const form = reactive({
@@ -751,6 +756,14 @@ onMounted(async () => {
   void loadManufacturers()
   if (isEdit.value) {
     await loadPart()
+  } else {
+    const query = route.query
+    if (typeof query.name === 'string' && query.name) form.name = query.name
+    if (typeof query.mpn === 'string' && query.mpn) form.mpn = query.mpn
+    if (typeof query.description === 'string' && query.description) {
+      form.description = query.description
+    }
+    if (typeof query.package === 'string' && query.package) form.package = query.package
   }
 })
 </script>
@@ -793,6 +806,8 @@ onMounted(async () => {
         :part-id="isEdit ? partId : null"
         :category-id="form.category_id"
         :initial-mpn="form.mpn"
+        :initial-supplier-sku="initialSupplierSku"
+        :initial-description="form.description"
         @apply="onAiApply"
       />
 

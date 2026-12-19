@@ -142,6 +142,15 @@ def required_token_scopes(method: str, path: str) -> frozenset[str] | None:
             return _ANY_READ
         if len(segments) >= 2 and segments[1] == "compare-summary":
             return frozenset({SCOPE_MATERIALS_READ})
+        if len(segments) >= 2 and segments[1] in {
+            "bom-diff-summary",
+            "bom-shortage-summary",
+        }:
+            return frozenset({SCOPE_PROJECTS_READ})
+        if len(segments) >= 2 and segments[1] == "import-summary":
+            return frozenset({SCOPE_DATA_IMPORT})
+        if len(segments) >= 2 and segments[1] == "bom-item-candidates":
+            return frozenset({SCOPE_PROJECTS_WRITE})
         if is_read:
             return frozenset({SCOPE_MATERIALS_READ})
         return frozenset({SCOPE_MATERIALS_WRITE})
@@ -183,6 +192,10 @@ def required_token_scopes(method: str, path: str) -> frozenset[str] | None:
         return frozenset({SCOPE_INVENTORY_READ}) if is_read else frozenset({SCOPE_INVENTORY_WRITE})
     if head in {"projects", "boms", "bom-versions"}:
         return frozenset({SCOPE_PROJECTS_READ}) if is_read else frozenset({SCOPE_PROJECTS_WRITE})
+    if head == "shortage-plans":
+        return frozenset({SCOPE_PROJECTS_READ})
+    if head == "import-templates":
+        return frozenset({SCOPE_DATA_IMPORT})
     if head in {"purchase-requests", "purchase-orders"}:
         return frozenset({SCOPE_PURCHASE_READ}) if is_read else frozenset({SCOPE_PURCHASE_WRITE})
     if head == "imports":
@@ -197,6 +210,11 @@ _EXPORT_RESOURCE_SCOPES: dict[str, str] = {
     "stock": SCOPE_INVENTORY_READ,
     "movements": SCOPE_INVENTORY_READ,
     "bom": SCOPE_PROJECTS_READ,
+    "bom-exploded": SCOPE_PROJECTS_READ,
+    "bom-hierarchy": SCOPE_PROJECTS_READ,
+    "bom-aggregate": SCOPE_PROJECTS_READ,
+    "bom-diff": SCOPE_PROJECTS_READ,
+    "where-used": SCOPE_MATERIALS_READ,
     "shortage": SCOPE_PROJECTS_READ,
     "purchase-orders": SCOPE_PURCHASE_READ,
     "purchase-requests": SCOPE_PURCHASE_READ,

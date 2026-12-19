@@ -106,6 +106,18 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '项目详情' },
       },
       {
+        path: 'boms',
+        name: 'boms',
+        component: () => import('@/views/BomListView.vue'),
+        meta: { title: 'BOM 列表' },
+      },
+      {
+        path: 'bom-plans',
+        name: 'bom-plans',
+        component: () => import('@/views/BomPlanView.vue'),
+        meta: { title: '备料分析' },
+      },
+      {
         path: 'boms/:id',
         name: 'bom-detail',
         component: () => import('@/views/BomDetailView.vue'),

@@ -14,6 +14,7 @@ from app.api.deps import (
     SettingsDep,
     get_authenticated,
     make_protected_router,
+    require_permission,
 )
 from app.core.errors import DomainValidationError, ForbiddenError
 from app.core.schemas import Page
@@ -29,8 +30,11 @@ from app.modules.import_export.schemas import (
     ImportCommitResponse,
     ImportJobView,
     ImportPreviewResponse,
+    ImportTemplateCreate,
+    ImportTemplateView,
 )
 from app.modules.import_export.service import ImportService
+from app.modules.import_export.templates import ImportTemplateService
 from app.modules.material.schemas import ParameterFilter
 
 router = make_protected_router(prefix="", tags=["imports"])
@@ -123,6 +127,42 @@ def get_import(job_id: str, db: DatabaseDep, settings: SettingsDep) -> ImportJob
     return ImportService(db, settings).get_job(job_id)
 
 
+@router.get("/import-templates", response_model=list[ImportTemplateView])
+def list_import_templates(
+    db: DatabaseDep,
+    import_type: str = Query(default="bom", max_length=32),
+) -> list[ImportTemplateView]:
+    return ImportTemplateService(db).list_templates(import_type)
+
+
+@router.post(
+    "/import-templates",
+    response_model=ImportTemplateView,
+    status_code=201,
+    dependencies=[Depends(require_permission(PERMISSION_BOM_WRITE))],
+)
+def create_import_template(
+    payload: ImportTemplateCreate,
+    db: DatabaseDep,
+    ctx: ServiceContextDep,
+) -> ImportTemplateView:
+    return ImportTemplateService(db).create_template(ctx, payload)
+
+
+@router.delete(
+    "/import-templates/{template_id}",
+    status_code=204,
+    dependencies=[Depends(require_permission(PERMISSION_BOM_WRITE))],
+)
+def delete_import_template(
+    template_id: str,
+    db: DatabaseDep,
+    ctx: ServiceContextDep,
+) -> Response:
+    ImportTemplateService(db).delete_template(ctx, template_id)
+    return Response(status_code=204)
+
+
 @router.get("/exports/{resource}")
 def export_resource(
     resource: str,
@@ -149,6 +189,12 @@ def export_resource(
     date_to: datetime | None = Query(default=None),
     project_id: str | None = Query(default=None, max_length=36),
     bom_version_id: str | None = Query(default=None, max_length=36),
+    other_version_id: str | None = Query(default=None, max_length=36),
+    bom_id: str | None = Query(default=None, max_length=36),
+    include_subassemblies: bool = Query(default=True),
+    bom_type: str | None = Query(default=None, max_length=32),
+    version_scope: str | None = Query(default=None, max_length=16),
+    reference_scope: str | None = Query(default=None, max_length=16),
     supplier_id: str | None = Query(default=None, max_length=36),
     state: str | None = Query(default=None, max_length=32),
     source_type: str | None = Query(default=None, max_length=16),
@@ -198,6 +244,51 @@ def export_resource(
                 code="export_filter_required",
             )
         filters = {"bom_version_id": bom_version_id}
+    elif resource == "bom-hierarchy":
+        if not bom_version_id:
+            raise DomainValidationError(
+                "bom_version_id is required for hierarchy BOM export",
+                code="export_filter_required",
+            )
+        filters = {"bom_version_id": bom_version_id}
+    elif resource in {"bom-exploded", "bom-aggregate"}:
+        if not bom_version_id or planned_quantity is None:
+            raise DomainValidationError(
+                "bom_version_id and planned_quantity are required for usage exports",
+                code="export_filter_required",
+            )
+        filters = {
+            "bom_version_id": bom_version_id,
+            "planned_quantity": planned_quantity,
+        }
+    elif resource == "bom-diff":
+        if not bom_version_id or not other_version_id or planned_quantity is None:
+            raise DomainValidationError(
+                "bom_version_id, other_version_id, and planned_quantity are "
+                "required for diff export",
+                code="export_filter_required",
+            )
+        filters = {
+            "bom_version_id": bom_version_id,
+            "other_version_id": other_version_id,
+            "planned_quantity": planned_quantity,
+        }
+    elif resource == "where-used":
+        if not part_id:
+            raise DomainValidationError(
+                "part_id is required for where-used export",
+                code="export_filter_required",
+            )
+        filters = {
+            "part_id": part_id,
+            "project_id": project_id,
+            "bom_id": bom_id,
+            "state": state,
+            "bom_type": bom_type,
+            "version_scope": version_scope,
+            "reference_scope": reference_scope,
+            "include_subassemblies": include_subassemblies,
+        }
     elif resource == "shortage":
         if not bom_version_id or planned_quantity is None:
             raise DomainValidationError(

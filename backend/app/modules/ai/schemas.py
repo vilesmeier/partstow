@@ -286,17 +286,34 @@ class AiPurchaseQuery(BaseModel):
 class AiPartUsageQuery(BaseModel):
     model_config = ConfigDict(extra="forbid")
     part: str = Field(min_length=1, max_length=200)
+    include_subassemblies: bool = True
+
+
+class AiBomDiffQuery(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    project: str = Field(min_length=1, max_length=200)
+    bom: str | None = Field(default=None, max_length=200)
+    base_version: str = Field(min_length=1, max_length=50)
+    other_version: str = Field(min_length=1, max_length=50)
 
 
 class AiSearchOutput(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    target: Literal["parts", "projects", "shortage", "purchase_orders", "part_usage"]
+    target: Literal[
+        "parts",
+        "projects",
+        "shortage",
+        "purchase_orders",
+        "part_usage",
+        "bom_diff",
+    ]
     explanation: str | None = Field(default=None, max_length=1000)
     parts: AiPartsQuery | None = None
     projects: AiProjectsQuery | None = None
     shortage: AiShortageQuery | None = None
     purchase_orders: AiPurchaseQuery | None = None
     part_usage: AiPartUsageQuery | None = None
+    bom_diff: AiBomDiffQuery | None = None
 
 
 class AiCompareSummaryOutput(BaseModel):
@@ -309,3 +326,46 @@ class AiCompareSummaryOutput(BaseModel):
 
 AiPartOutput.model_rebuild()
 AiDatasheetOutput.model_rebuild()
+
+
+class AiBomDiffSummaryRequest(BaseModel):
+    base_version_id: str = Field(min_length=1, max_length=36)
+    other_version_id: str = Field(min_length=1, max_length=36)
+    planned_quantity: int = Field(default=1, ge=1, le=2_147_483_647)
+    confirm_send: bool = False
+
+
+class AiBomShortageSummaryRequest(BaseModel):
+    bom_version_id: str = Field(min_length=1, max_length=36)
+    planned_quantity: int = Field(default=1, ge=1, le=2_147_483_647)
+    confirm_send: bool = False
+
+
+class AiImportSummaryRequest(BaseModel):
+    import_job_id: str = Field(min_length=1, max_length=36)
+    confirm_send: bool = False
+
+
+class AiBomSummaryOutput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    summary: str = Field(min_length=1, max_length=4000)
+    key_changes: list[str] = Field(default_factory=list, max_length=50)
+    risks: list[str] = Field(default_factory=list, max_length=50)
+    caveats: list[str] = Field(default_factory=list, max_length=50)
+    missing_information: list[str] = Field(default_factory=list, max_length=50)
+
+
+class AiBomSummaryResponse(BaseModel):
+    job_id: str
+    summary: str
+    key_changes: list[str]
+    risks: list[str]
+    caveats: list[str]
+    missing_information: list[str]
+
+
+class AiBomItemCandidateRequest(BaseModel):
+    bom_item_id: str = Field(min_length=1, max_length=36)
+    category_id: str | None = Field(default=None, max_length=36)
+    instructions: str | None = Field(default=None, max_length=2000)
+    confirm_send: bool = False

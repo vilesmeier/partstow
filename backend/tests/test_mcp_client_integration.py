@@ -84,7 +84,7 @@ def test_official_mcp_python_client_end_to_end(settings, db, admin_credentials):
                 )
             )
             assert result["server_name"] == "PartStow"
-            assert result["tool_count"] == 17
+            assert result["tool_count"] == 22
             assert result["search_total"] == 1
             assert "Official MCP client part" in result["resource_contains"]
             assert "compare_parts" in result["prompt_text"]

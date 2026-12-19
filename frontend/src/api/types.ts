@@ -21,6 +21,8 @@ export type ParameterDataType = 'text' | 'number' | 'boolean' | 'enum'
 export type ImportType = 'parts' | 'opening_stock' | 'bom'
 export type ImportMode = 'create' | 'update'
 export type ImportMatchField = 'internal_code' | 'manufacturer_mpn'
+export type ImportEncoding = 'utf-8-sig' | 'utf-8' | 'gb18030'
+export type BomImportStrategy = 'append' | 'update' | 'replace'
 
 // ---------------------------------------------------------------- system
 export interface UnitFamily {
@@ -398,6 +400,7 @@ export interface PartProjectReferenceView {
   quantity_scale: number
   unit: string
   sort_order: number
+  dnp: boolean
 }
 
 export interface PartPurchaseHistoryView {
@@ -744,6 +747,10 @@ export interface ImportOptions {
   match_field: ImportMatchField
   update_fields: string[]
   bom_version_id?: string | null
+  bom_strategy?: BomImportStrategy
+  template_id?: string | null
+  sheet_name?: string | null
+  encoding?: ImportEncoding
 }
 
 export interface ImportRowView {
@@ -770,6 +777,57 @@ export interface ImportPreviewResponse {
   invalid_rows: number
   duplicate_file_warning: boolean
   rows: ImportRowView[]
+  available_sheets: string[]
+  selected_sheet: string | null
+  template_id: string | null
+  template_name: string | null
+  matched_rows: number
+  unmatched_rows: number
+  conflict_rows: number
+  error_rows: number
+  bom_diff: BomImportDiffView | null
+}
+
+export interface BomImportExistingItemView {
+  item_id: string
+  designators: string | null
+  part_id: string | null
+  part_internal_code: string | null
+  quantity: string
+  unit: string
+  dnp: boolean
+  enabled: boolean
+  note: string | null
+}
+
+export interface BomImportDiffView {
+  strategy: BomImportStrategy
+  creates: number
+  updates: number
+  deletes: number
+  unchanged: number
+  conflicts: number
+  errors: number
+  removed_items: BomImportExistingItemView[]
+  unchanged_items: BomImportExistingItemView[]
+}
+
+export interface ImportTemplateCreate {
+  name: string
+  description?: string | null
+  field_mapping: Record<string, string>
+}
+
+export interface ImportTemplateView {
+  id: string
+  import_type: ImportType
+  name: string
+  description: string | null
+  mapping: Record<string, string>
+  builtin: boolean
+  created_by: string | null
+  created_at: string | null
+  updated_at: string | null
 }
 
 export interface ImportCommitRequest {
@@ -789,6 +847,7 @@ export interface ImportCommitResponse {
   status: 'committed' | 'failed'
   applied_rows: number
   failed_rows: number
+  deleted_rows: number
   rows: ImportRowResult[]
 }
 
@@ -883,19 +942,69 @@ export interface ProjectView {
   updated_at: string
 }
 
+export type BomType = 'pcb' | 'board' | 'module' | 'system' | 'generic'
+export type BomStatus = 'active' | 'archived'
+
 export interface BomCreate {
   code: string
   name: string
+  description?: string | null
+  bom_type?: BomType
+  design_revision?: string | null
+  pcb_revision?: string | null
+  git_url?: string | null
+  eda_url?: string | null
+  doc_url?: string | null
+  maintainer_id?: string | null
 }
 
 export interface BomUpdate {
   code?: string
   name?: string
+  description?: string | null
+  bom_type?: BomType | null
+  design_revision?: string | null
+  pcb_revision?: string | null
+  git_url?: string | null
+  eda_url?: string | null
+  doc_url?: string | null
+  maintainer_id?: string | null
+}
+
+export interface BomCopyRequest {
+  project_id: string
+  code: string
+  name: string
+  source_version_id?: string | null
+  version: string
+  note?: string | null
+  description?: string | null
+  bom_type?: BomType | null
+  design_revision?: string | null
+  pcb_revision?: string | null
+  git_url?: string | null
+  eda_url?: string | null
+  doc_url?: string | null
+  maintainer_id?: string | null
+  version_design_revision?: string | null
+  version_doc_url?: string | null
 }
 
 export interface BomVersionCreate {
   version: string
   copy_from_version_id?: string | null
+  note?: string | null
+  previous_version_id?: string | null
+  design_revision?: string | null
+  doc_url?: string | null
+}
+
+export interface BomVersionUpdate {
+  version?: string
+  note?: string | null
+  design_revision?: string | null
+  doc_url?: string | null
+  expected_revision?: number | null
 }
 
 export interface BomVersionSummary {
@@ -909,6 +1018,12 @@ export interface BomVersionSummary {
   released_by_username: string | null
   released_at: string | null
   archived_at: string | null
+  note: string | null
+  previous_version_id: string | null
+  previous_version: string | null
+  design_revision: string | null
+  doc_url: string | null
+  revision: number
   item_count: number
   created_at: string
   updated_at: string
@@ -921,7 +1036,23 @@ export interface BomView {
   project_name: string
   code: string
   name: string
+  description: string | null
+  bom_type: BomType
+  design_revision: string | null
+  pcb_revision: string | null
+  git_url: string | null
+  eda_url: string | null
+  doc_url: string | null
+  maintainer_id: string | null
+  maintainer_username: string | null
+  created_by: string | null
+  created_by_username: string | null
+  status: BomStatus
+  current_version_id: string | null
+  current_version: string | null
   version_count: number
+  subassembly_count: number
+  parent_reference_count: number
   versions: BomVersionSummary[]
   created_at: string
   updated_at: string
@@ -992,7 +1123,17 @@ export interface BomItemCreate {
   raw_mpn?: string | null
   raw_name?: string | null
   raw_package?: string | null
+  raw_description?: string | null
+  raw_supplier?: string | null
+  raw_supplier_sku?: string | null
+  note?: string | null
+  source?: string | null
+  line_no?: number | null
   sort_order?: number | null
+  dnp?: boolean
+  enabled?: boolean
+  child_bom_version_id?: string | null
+  expected_revision?: number | null
 }
 
 export interface BomItemUpdate {
@@ -1006,7 +1147,43 @@ export interface BomItemUpdate {
   raw_mpn?: string | null
   raw_name?: string | null
   raw_package?: string | null
+  raw_description?: string | null
+  raw_supplier?: string | null
+  raw_supplier_sku?: string | null
+  note?: string | null
+  source?: string | null
+  line_no?: number | null
   sort_order?: number | null
+  dnp?: boolean | null
+  enabled?: boolean | null
+  child_bom_version_id?: string | null
+  expected_revision?: number | null
+}
+
+export interface BomChildVersionRef {
+  bom_version_id: string
+  bom_id: string
+  bom_code: string
+  bom_name: string
+  project_id: string
+  project_code: string
+  project_name: string
+  version: string
+  state: BomVersionState
+}
+
+export interface BomSubassemblySnapshot {
+  captured_at: string
+  child_project_id: string
+  child_project_code: string
+  child_project_name: string
+  child_bom_id: string
+  child_bom_code: string
+  child_bom_name: string
+  child_bom_version_id: string
+  version: string
+  state: string
+  item_count: number
 }
 
 export interface BomItemView {
@@ -1022,9 +1199,24 @@ export interface BomItemView {
   raw_mpn: string | null
   raw_name: string | null
   raw_package: string | null
+  raw_description: string | null
+  raw_supplier: string | null
+  raw_supplier_sku: string | null
+  note: string | null
+  source: string | null
+  line_no: number | null
+  dnp: boolean
+  enabled: boolean
+  origin_item_id: string | null
+  designator_list: string[]
+  designator_count: number
+  child_bom_version_id: string | null
+  child_version: BomChildVersionRef | null
   part: PartReferenceView | null
   candidates: PartReferenceView[]
   snapshot: BomItemSnapshot | null
+  child_snapshot: BomSubassemblySnapshot | null
+  warnings: string[]
   created_at: string
   updated_at: string
 }
@@ -1045,12 +1237,246 @@ export interface BomVersionDetail {
   released_by_username: string | null
   released_at: string | null
   archived_at: string | null
+  note: string | null
+  previous_version_id: string | null
+  previous_version: string | null
+  design_revision: string | null
+  doc_url: string | null
+  revision: number
   items: BomItemView[]
   created_at: string
   updated_at: string
 }
 
+export interface BomItemBatchUpdate extends BomItemUpdate {
+  item_id: string
+}
+
+export interface BomItemBatchRequest {
+  creates?: BomItemCreate[]
+  updates?: BomItemBatchUpdate[]
+  deletes?: string[]
+  expected_revision?: number | null
+}
+
+export interface BomItemBatchResult {
+  created: number
+  updated: number
+  deleted: number
+  version: BomVersionDetail
+}
+
+export interface BomVersionDiffSummary {
+  added: number
+  removed: number
+  changed: number
+  unchanged: number
+}
+
+export interface BomVersionDiffChange {
+  change_type: 'added' | 'removed' | 'changed'
+  changed_fields: string[]
+  base: BomItemView | null
+  other: BomItemView | null
+}
+
+export interface BomDiffParentReferenceView {
+  parent_bom_version_id: string
+  parent_bom_version: string
+  parent_bom_state: BomVersionState
+  parent_bom_id: string
+  parent_bom_code: string
+  parent_bom_name: string
+  project_id: string
+  project_code: string
+  project_name: string
+  bom_item_id: string
+  designators: string | null
+  quantity: string
+  quantity_scale: number
+  unit: string
+  dnp: boolean
+  enabled: boolean
+  referenced_version_id: string
+  referenced_version: string
+}
+
+export interface BomDiffPurchaseRequestView {
+  request_id: string
+  part_id: string
+  part_internal_code: string
+  part_name: string
+  state: string
+  source_type: string
+  project_id: string | null
+  project_code: string | null
+  bom_version_id: string | null
+  bom_version: string | null
+  planned_quantity: number | null
+  basis: string | null
+  requested_qty: string
+  allocated_qty: string
+  remaining_qty: string
+}
+
+export interface BomDiffImpactPartView {
+  part_id: string
+  internal_code: string
+  name: string
+  manufacturer_name: string | null
+  mpn: string | null
+  package: string | null
+  base_unit: string
+  quantity_scale: number
+  change: 'added' | 'removed' | 'changed' | 'unchanged'
+  base_per_unit_quantity: string
+  other_per_unit_quantity: string
+  base_requirement: string
+  other_requirement: string
+  delta_requirement: string
+  available_stock: string
+  in_transit: string
+  base_realtime_shortage: string
+  other_realtime_shortage: string
+  base_projected_shortage: string
+  other_projected_shortage: string
+  new_shortage: boolean
+}
+
+export interface BomVersionDiffImpactView {
+  planned_quantity: number
+  calculated_at: string
+  parts: BomDiffImpactPartView[]
+  new_shortage_part_ids: string[]
+  parent_references: BomDiffParentReferenceView[]
+  purchase_requests: BomDiffPurchaseRequestView[]
+  base_pending_count: number
+  other_pending_count: number
+  base_excluded_count: number
+  other_excluded_count: number
+}
+
+export interface BomVersionDiffView {
+  base_version_id: string
+  base_version: string
+  other_version_id: string
+  other_version: string
+  bom_id: string
+  bom_code: string
+  bom_name: string
+  project_id: string
+  project_code: string
+  project_name: string
+  base_bom_id: string
+  base_bom_code: string
+  base_bom_name: string
+  base_project_id: string
+  base_project_code: string
+  base_project_name: string
+  other_bom_id: string
+  other_bom_code: string
+  other_bom_name: string
+  other_project_id: string
+  other_project_code: string
+  other_project_name: string
+  planned_quantity: number
+  compared_at: string
+  summary: BomVersionDiffSummary
+  changes: BomVersionDiffChange[]
+  impact: BomVersionDiffImpactView | null
+}
+
+export interface BomPathStepView {
+  project_id: string
+  project_code: string
+  project_name: string
+  bom_id: string
+  bom_code: string
+  bom_name: string
+  bom_version_id: string
+  version: string
+  state: BomVersionState
+  bom_item_id: string
+  designators: string | null
+  quantity: string
+  quantity_scale: number
+  unit: string
+  dnp: boolean
+  enabled: boolean
+  child_bom_version_id: string | null
+}
+
+export interface ShortageSourceView {
+  path: BomPathStepView[]
+  level: number
+  leaf_bom_item_id: string
+  root_multiplier: string
+  per_unit_quantity: string
+}
+
+export interface ShortageExcludedItemView {
+  bom_item_id: string
+  sort_order: number
+  designators: string | null
+  quantity: string
+  quantity_scale: number
+  unit: string
+  raw_internal_code: string | null
+  raw_manufacturer: string | null
+  raw_mpn: string | null
+  raw_name: string | null
+  raw_package: string | null
+  part_id: string | null
+  part_internal_code: string | null
+  part_name: string | null
+  reason: string
+  message: string
+  path: BomPathStepView[]
+}
+
+export interface WhereUsedView {
+  part_id: string
+  internal_code: string
+  name: string
+  base_unit: string
+  quantity_scale: number
+  project_id: string
+  project_code: string
+  project_name: string
+  bom_id: string
+  bom_code: string
+  bom_name: string
+  bom_type: BomType
+  bom_version_id: string
+  version: string
+  state: BomVersionState
+  is_current_version: boolean
+  bom_item_id: string
+  designators: string | null
+  designator_list: string[]
+  quantity: string
+  unit: string
+  dnp: boolean
+  enabled: boolean
+  direct: boolean
+  level: number
+  per_root_quantity: string | null
+  quantity_issue: string | null
+  path: BomPathStepView[]
+}
+
 export interface StockLocationQuantityView {
+  location_id: string
+  location_code: string
+  location_name: string
+  availability: string
+  quantity: string
+}
+
+export interface StockLotQuantityView {
+  lot_id: string
+  lot_code: string
+  external_lot: string | null
   location_id: string
   location_code: string
   location_name: string
@@ -1075,8 +1501,10 @@ export interface ShortagePartView {
   realtime_shortage: string
   projected_shortage: string
   stock_locations: StockLocationQuantityView[]
+  stock_lots: StockLotQuantityView[]
   bom_item_ids: string[]
   designators: string[]
+  sources: ShortageSourceView[]
 }
 
 export interface ShortagePendingItemView {
@@ -1098,6 +1526,7 @@ export interface ShortagePendingItemView {
   part_quantity_scale: number | null
   reason: string
   message: string
+  path: BomPathStepView[]
 }
 
 export interface ShortageView {
@@ -1112,8 +1541,12 @@ export interface ShortageView {
   state: BomVersionState
   planned_quantity: number
   calculated_at: string
+  is_multi_level: boolean
+  ready_now: boolean
+  ready_projected: boolean
   parts: ShortagePartView[]
   pending: ShortagePendingItemView[]
+  excluded: ShortageExcludedItemView[]
 }
 
 export interface ShortageConversionItem {
@@ -1138,6 +1571,232 @@ export interface ShortageConversionResult {
   planned_quantity: number
   basis: ShortageBasis
   created: BomVersionConversionCreatedItem[]
+}
+
+export interface BomValidationIssueView {
+  severity: 'error' | 'warning'
+  code: string
+  message: string
+  bom_item_id: string | null
+  designators: string | null
+  details: Record<string, unknown>
+}
+
+export interface BomVersionValidationView {
+  bom_version_id: string
+  state: BomVersionState
+  ok: boolean
+  checked_at: string
+  errors: BomValidationIssueView[]
+  warnings: BomValidationIssueView[]
+}
+
+export interface BomTreeItemView {
+  id: string
+  sort_order: number
+  designators: string | null
+  designator_list: string[]
+  designator_count: number
+  dnp: boolean
+  enabled: boolean
+  note: string | null
+  quantity: string
+  quantity_scale: number
+  unit: string
+  raw_internal_code: string | null
+  raw_manufacturer: string | null
+  raw_mpn: string | null
+  raw_name: string | null
+  raw_package: string | null
+  raw_description: string | null
+  raw_supplier: string | null
+  raw_supplier_sku: string | null
+  part: PartReferenceView | null
+  child_version: BomChildVersionRef | null
+  root_multiplier: string
+  per_root_quantity: string | null
+  unit_issue: string | null
+  warnings: string[]
+  child: BomTreeNodeView | null
+}
+
+export interface BomTreeNodeView {
+  bom_version_id: string
+  bom_id: string
+  bom_code: string
+  bom_name: string
+  bom_type: BomType
+  project_id: string
+  project_code: string
+  project_name: string
+  version: string
+  state: BomVersionState
+  depth: number
+  items: BomTreeItemView[]
+}
+
+export interface BomTreeIssueView {
+  code: string
+  message: string
+  bom_version_id: string | null
+  path: BomPathStepView[]
+}
+
+export interface BomTreeView {
+  root: BomTreeNodeView
+  planned_quantity: number | null
+  node_count: number
+  max_depth: number
+  truncated: boolean
+  issues: BomTreeIssueView[]
+  calculated_at: string
+}
+
+export interface SubBomUsageView {
+  target_bom_id: string
+  target_bom_code: string
+  target_bom_name: string
+  target_version_id: string | null
+  target_version: string | null
+  referenced_version_id: string
+  referenced_version: string
+  latest_version_id: string | null
+  latest_version: string | null
+  outdated: boolean
+  project_id: string
+  project_code: string
+  project_name: string
+  bom_id: string
+  bom_code: string
+  bom_name: string
+  bom_type: BomType
+  bom_version_id: string
+  version: string
+  state: BomVersionState
+  bom_item_id: string
+  designators: string | null
+  quantity: string
+  quantity_scale: number
+  unit: string
+  dnp: boolean
+  enabled: boolean
+  direct: boolean
+  level: number
+  path: BomPathStepView[]
+}
+
+export interface SubassemblyUpgradeCandidateView {
+  bom_version_id: string
+  version: string
+  state: BomVersionState
+  created_at: string
+  released_at: string | null
+  diff_summary: BomVersionDiffSummary
+}
+
+export interface SubassemblyUpgradeView {
+  bom_item_id: string
+  designators: string | null
+  quantity: string
+  quantity_scale: number
+  unit: string
+  dnp: boolean
+  enabled: boolean
+  current_child: BomChildVersionRef
+  candidates: SubassemblyUpgradeCandidateView[]
+}
+
+export interface BomPlanRootInput {
+  bom_version_id: string
+  planned_quantity: number
+}
+
+export interface BomPlanRequest {
+  roots: BomPlanRootInput[]
+  confirm_overlap?: boolean
+}
+
+export interface BomPlanConversionRequest extends BomPlanRequest {
+  basis: ShortageBasis
+  items?: ShortageConversionItem[] | null
+  notes?: string | null
+}
+
+export interface BomPlanRootView {
+  bom_version_id: string
+  bom_id: string
+  bom_code: string
+  bom_name: string
+  project_id: string
+  project_code: string
+  project_name: string
+  version: string
+  state: BomVersionState
+  planned_quantity: number
+}
+
+export interface BomPlanOverlapWarningView {
+  root_bom_version_id: string
+  other_root_bom_version_id: string
+  root_label: string
+  other_root_label: string
+  relationship: 'same_version' | 'ancestor' | 'descendant'
+  message: string
+}
+
+export interface BomPlanRootRequirementView {
+  bom_version_id: string
+  requirement: string
+}
+
+export interface BomPlanPartView {
+  part_id: string
+  internal_code: string
+  name: string
+  manufacturer_name: string | null
+  mpn: string | null
+  package: string | null
+  base_unit: string
+  quantity_scale: number
+  requirement: string
+  physical_stock: string
+  available_stock: string
+  in_transit: string
+  realtime_shortage: string
+  projected_shortage: string
+  stock_locations: StockLocationQuantityView[]
+  stock_lots: StockLotQuantityView[]
+  bom_item_ids: string[]
+  designators: string[]
+  sources: ShortageSourceView[]
+  root_requirements: BomPlanRootRequirementView[]
+}
+
+export interface BomPlanAnalysisView {
+  calculated_at: string
+  roots: BomPlanRootView[]
+  parts: BomPlanPartView[]
+  pending: ShortagePendingItemView[]
+  excluded: ShortageExcludedItemView[]
+  overlap_warnings: BomPlanOverlapWarningView[]
+  is_multi_level: boolean
+  ready_now: boolean
+  ready_projected: boolean
+}
+
+export interface BomPlanConversionResult {
+  basis: ShortageBasis
+  roots: BomPlanRootView[]
+  created: BomVersionConversionCreatedItem[]
+}
+
+export interface AiBomSummaryResponse {
+  job_id: string
+  summary: string
+  key_changes: string[]
+  risks: string[]
+  caveats: string[]
+  missing_information: string[]
 }
 
 export interface BomImportCandidateView {
@@ -1822,7 +2481,13 @@ export interface AiExtractionCandidateUpdate {
 export interface AiSearchResponse {
   job_id: string
   query: string
-  target: 'parts' | 'projects' | 'shortage' | 'purchase_orders' | 'part_usage'
+  target:
+    | 'parts'
+    | 'projects'
+    | 'shortage'
+    | 'purchase_orders'
+    | 'part_usage'
+    | 'bom_diff'
   conditions: Record<string, unknown>
   explanation: string | null
   results: {

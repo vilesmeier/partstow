@@ -6,11 +6,23 @@ A lightweight, self-hosted parts inventory, BOM, and procurement management syst
 
 PartStow 是面向电子硬件研发、电力电子、嵌入式系统及小型科研团队的轻量级、自托管物料管理系统。目标是把技术参数、物料库存、项目 BOM、缺料分析、采购和收货入库联系起来，而不引入完整 ERP 的复杂性。
 
-> **当前状态：V1.1.0 Intelligence & Connectivity 开发树已实现（版本号 1.1.0，基于 tag `v1.0.0`）；已按用户授权提交、推送并创建/推送 tag `v1.1.0`；Docker 镜像/Release 未发布。** 在 v1.0.0 基础上新增可选 AI 智能建档与 Datasheet 候选审核、自然语言受控查询、确定性器件比较、只读 MCP Server（官方 Python SDK、Streamable HTTP）和事务型 Webhook。真实 AI Provider 凭据未提供，AI 仅完成适配器/契约测试；真实 DigiKey 凭据、Docker 构建/容器、真实 Authelia 与目标 MCP 客户端兼容性、镜像扫描和安全审计仍未在目标环境验证。范围、验收和已知问题以 [V1.1.0 需求](docs/PartStow-v1.1.0-Requirements.md)、[V1.1.0 实现状态](docs/implementation-status-v1.1.0.md)、[V1.1.0 验收报告](docs/acceptance-v1.1.0.md) 与 [V1.1.0 发布说明](RELEASE_NOTES_v1.1.0.md) 为准；历史 v1.0.0 记录见 [V1.0.0 验收报告](docs/acceptance-v1.0.0.md)。
+> **当前状态：V1.2.0 BOM Engineering 已实现（版本号 1.2.0，基于 tag `v1.1.0`）；已提交并推送 `main`；未创建 tag、未发布 Docker 镜像/Release。** 在 v1.1.0 基础上按 [V1.2.0 需求文件](docs/PartStow-v1.2.0-Requirements.md) 新增 BOM 工程属性与复制、明细编辑/批量/位号/DNP、多级 BOM/固定子版本/树、递归展开与限制、版本生命周期/复制/归档、版本差异/影响、EDA 模板与增量导入、物料与子 BOM Where-used、多根备料分析、采购来源协同、多形态导出，以及 AI 摘要、MCP 只读工具和 Webhook 协同。范围、验收和已知问题以 [V1.2.0 需求文件](docs/PartStow-v1.2.0-Requirements.md)、[V1.2.0 实现状态](docs/implementation-status-v1.2.0.md)、[V1.2.0 验收报告](docs/acceptance-v1.2.0.md) 为准；历史 v1.1.0 记录见 [V1.1.0 验收报告](docs/acceptance-v1.1.0.md)。
+
+## V1.2.0 新增能力
+
+- **BOM 工程档案与复制**：BOM 类型、描述、设计/PCB 版本、代码/EDA/文档链接、维护人与 active/archived 状态；跨项目 BOM 列表搜索/筛选；复制为独立 BOM 和草稿版本并保留历史快照与稳定明细身份；归档/恢复。
+- **明细编辑、批量、位号与 DNP**：单行与批量原子编辑、位号范围展开、DNP/停用、原始描述/供应商/料号/来源/行号、稳定 `origin_item_id`、发布后锁定与 `expected_revision` 并发保护。
+- **多级 BOM 与树**：固定子 BOM 版本、发布/复制快照、草稿/循环/深度/计数单位校验；多级树接口提供节点数、最大深度、问题清单与截断标记；子 BOM 父级引用与升级候选/差异摘要。
+- **递归展开与限制**：固定精度数量、需求聚合、DNP/停用排除、来源路径/根乘数、库存批次、齐套标记；循环/缺失/超深/节点/时间限制明确进入待处理或问题清单。
+- **版本生命周期与差异**：前序版本、设计版本、文档、修订号；发布前校验；发布/归档；跨 BOM 差异、字段级变化、计划数量用量/缺料影响、父级引用与采购申请。
+- **EDA 导入**：Altium/KiCad/PartStow/通用内置模板与自定义映射模板；XLSX 工作表、CSV 编码；供应商 SKU 匹配、封装冲突与歧义保护；追加/更新/替换策略、重复文件与版本并发处理、增量差异预览。
+- **Where-used 与备料分析**：物料直接/间接引用及筛选/分页/导出；子 BOM 父级/旧版本/当前版本查询；单根、多根、跨项目备料计划合并、重叠确认、库存只计一次与采购转化。
+- **导出与 AI/MCP/Webhook**：原始/层级/展开/聚合/缺料/差异/采购来源导出；AI 版本差异/缺料/导入摘要与 BOM 智能建档入口；MCP 树/展开/差异/父级/多根计划只读工具（22 个 Tools、8 个 Resource 模板）；Webhook BOM 事件继续事务型 Outbox。
+- **质量与迁移**：Alembic head `9e4c2a7b1f63`（从 `d5f8a2c9e1b7` 升级）；SQLite/PostgreSQL 各 182 项测试通过，v1.1.0 非空升级/回退、Ruff、前端类型检查、59 项 Vitest、生产构建与 Compose 配置校验通过；Docker 实机、浏览器 E2E 与真实外部服务因环境限制未执行。
 
 ## V1.1.0 新增能力
 
-- **MCP Server（只读）**：`/mcp` Streamable HTTP，使用现有 API Token 的自定义 Bearer 与 Scope/RBAC/审计；17 个只读 Tools、5 个 Resources 模板和 5 个科研工作流 Prompts；默认关闭，可运行时启停；不提供写工具、任意 SQL、文件或命令访问。
+- **MCP Server（只读）**：`/mcp` Streamable HTTP，使用现有 API Token 的自定义 Bearer 与 Scope/RBAC/审计；v1.1.0 初始提供 17 个只读 Tools、5 个 Resource 模板和 5 个科研工作流 Prompts；默认关闭，可运行时启停；不提供写工具、任意 SQL、文件或命令访问。
 - **Webhook**：系统管理中的订阅管理、事件筛选、HMAC-SHA256 签名、数据库 Outbox、异步 Worker、有限指数退避、手工重发、投递历史和测试投递；支持物料、库存/低库存阈值、BOM 发布和采购生命周期事件；SSRF 协议/端口/地址/重定向防护与受控内网白名单。
 - **AI 智能建档**：MPN/SKU/描述/Datasheet 输入，AI 生成分类、字段、参数和重复候选预览；逐字段/逐参数差异展示，人工确认后走现有物料创建/更新服务并记录 AI 来源。
 - **Datasheet 解析**：本地 PDF 文本层提取（不执行 PDF 脚本），AI 提取带页码/证据、min/typ/max、条件、资格和变体冲突标记的参数候选；需人工确认/编辑/拒绝后应用，未映射/未知单位/变体冲突不静默写入。
@@ -152,12 +164,15 @@ docker compose -f compose.postgres.yaml build
 docker compose -f compose.postgres.yaml up -d
 ```
 
-当前没有已发布镜像；`compose.yaml` 中的 `image` 是本地 1.1.0 标签；tag `v1.1.0` 已创建并推送，但镜像/Release 未发布。仓库已配置 GitHub Release→GHCR 发布 workflow（需先在 GitHub Release 页面创建 `v*` Release），以及 Gitea→GitHub 镜像和 GitHub Pages 文档 workflow；设置方法与尚未执行的验证项见 [开发指南](docs/development.md) 和 [部署方案](docs/deployment.md)。完整配置、反代、升级、备份恢复与未验证项见 [部署方案](docs/deployment.md)、[配置参考](docs/configuration.md) 和 [备份恢复](docs/backup.md)。
+当前没有已发布镜像；`compose.yaml` 中的 `image` 是本地 1.2.0 标签；v1.2.0 已提交并推送 `main`，但未创建 tag，镜像/Release 未发布。仓库已配置 GitHub Release→GHCR 发布 workflow（需先在 GitHub Release 页面创建 `v*` Release），以及 Gitea→GitHub 镜像和 GitHub Pages 文档 workflow；设置方法与尚未执行的验证项见 [开发指南](docs/development.md) 和 [部署方案](docs/deployment.md)。完整配置、反代、升级、备份恢复与未验证项见 [部署方案](docs/deployment.md)、[配置参考](docs/configuration.md) 和 [备份恢复](docs/backup.md)。
 
 ## 文档索引
 
 - [文档总览](docs/index.md)
-- [V1.1.0 实现状态](docs/implementation-status-v1.1.0.md)（当前版本）
+- [V1.2.0 实现状态](docs/implementation-status-v1.2.0.md)（当前版本）
+- [V1.2.0 验收报告](docs/acceptance-v1.2.0.md)
+- [V1.2.0 Release Notes](RELEASE_NOTES_v1.2.0.md)
+- [V1.1.0 实现状态](docs/implementation-status-v1.1.0.md)
 - [V1.1.0 验收报告](docs/acceptance-v1.1.0.md)
 - [V1.1.0 Release Notes](RELEASE_NOTES_v1.1.0.md)
 - [V1.0.0 实现状态与验证记录（历史）](docs/implementation-status.md)
@@ -167,7 +182,7 @@ docker compose -f compose.postgres.yaml up -d
 - [产品需求（PRD）](docs/PRD.md)
 - [功能清单](docs/FEATURES.md)
 - [版本路线图](docs/ROADMAP.md)
-- [系统架构](docs/ARCHITECTURE.md) 与 [ADR-0001](docs/decisions/ADR-0001.md)、[ADR-0002](docs/decisions/ADR-0002-v0.1.0-implementation.md)、[ADR-0003](docs/decisions/ADR-0003-v0.2.0-workflow.md)、[ADR-0004](docs/decisions/ADR-0004-external-material-providers.md)、[ADR-0005](docs/decisions/ADR-0005-api-tokens-and-scopes.md)、[ADR-0006](docs/decisions/ADR-0006-ai-intelligence.md)、[ADR-0007](docs/decisions/ADR-0007-mcp-and-webhooks.md)
+- [系统架构](docs/ARCHITECTURE.md) 与 [ADR-0001](docs/decisions/ADR-0001.md)、[ADR-0002](docs/decisions/ADR-0002-v0.1.0-implementation.md)、[ADR-0003](docs/decisions/ADR-0003-v0.2.0-workflow.md)、[ADR-0004](docs/decisions/ADR-0004-external-material-providers.md)、[ADR-0005](docs/decisions/ADR-0005-api-tokens-and-scopes.md)、[ADR-0006](docs/decisions/ADR-0006-ai-intelligence.md)、[ADR-0007](docs/decisions/ADR-0007-mcp-and-webhooks.md)、[ADR-0008](docs/decisions/ADR-0008-bom-engineering.md)
 - [外部物料 API 配置](docs/configuration.md) 与 [API Token 与 Scope](docs/api.md)
 - [REST API](docs/api.md)
 - [认证与安全](docs/security.md)

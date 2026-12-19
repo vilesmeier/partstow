@@ -52,14 +52,18 @@ Targets and shapes:
 - target "shortage": shortage: {project (required), bom, version, planned_quantity}; use this for
   "缺料/欠料" of a project BOM. planned_quantity is an integer if stated.
 - target "purchase_orders": purchase_orders: {q, state, part}; state is a purchase order state.
-- target "part_usage": part_usage: {part}; use this to list projects/BOM references of one part.
+- target "part_usage": part_usage: {part, include_subassemblies}; use this to list projects/BOM
+  references of one part, including use through sub-BOM assemblies when include_subassemblies is
+  true (default true).
+- target "bom_diff": bom_diff: {project (required), bom, base_version, other_version}; use this
+  to compare two versions of one BOM. Both version labels are required.
 Set unused target blocks to null. Include a short explanation in Chinese or the user's language.
 Use units exactly as the user expressed them (including mΩ); PartStow validates and converts units.
 Do not invent filters or values that are not in the user query.
 
 Output schema:
 {
-  "target": "parts|projects|shortage|purchase_orders|part_usage",
+  "target": "parts|projects|shortage|purchase_orders|part_usage|bom_diff",
   "explanation": "...",
   "parts": {"q": null, "category": null, "manufacturer": null, "package": null, "tag": null,
             "status": null, "stock_status": null,
@@ -67,7 +71,8 @@ Output schema:
   "projects": {"q": null, "status": null, "part": null},
   "shortage": {"project": null, "bom": null, "version": null, "planned_quantity": null},
   "purchase_orders": {"q": null, "state": null, "part": null},
-  "part_usage": {"part": null}
+  "part_usage": {"part": null, "include_subassemblies": true},
+  "bom_diff": {"project": null, "bom": null, "base_version": null, "other_version": null}
 }
 """
 
@@ -77,6 +82,7 @@ TARGET_SCOPES = {
     "shortage": "projects:read",
     "purchase_orders": "purchase:read",
     "part_usage": "materials:read",
+    "bom_diff": "projects:read",
 }
 
 
@@ -415,21 +421,26 @@ def _execute_part_usage(
     service: AiService, query: Any, limit: int
 ) -> tuple[AiSearchResultView, dict[str, Any]]:
     part = _resolve_part(service, query.part)
-    references = part.project_references
-    items = [item.model_dump(mode="json") for item in references[:limit]]
+    result = ProjectService(service.db).where_used(
+        part.id,
+        page=PageParams(page=1, page_size=limit),
+        include_subassemblies=query.include_subassemblies,
+    )
+    items = [item.model_dump(mode="json") for item in result.items]
     resolved = {
         "part": {
             "id": part.id,
             "internal_code": part.internal_code,
             "mpn": part.mpn,
             "name": part.name,
-        }
+        },
+        "include_subassemblies": query.include_subassemblies,
     }
     return (
         AiSearchResultView(
             target="part_usage",
             items=items,
-            total=len(references),
+            total=result.total,
             page=1,
             page_size=limit,
             resolved=resolved,
@@ -451,7 +462,8 @@ def _execute_projects(
             "mpn": part.mpn,
             "name": part.name,
         }
-        project_ids = list(dict.fromkeys(ref.project_id for ref in part.project_references))
+        usage = project_service.where_used(part.id, page=PageParams(page=1, page_size=1000))
+        project_ids = list(dict.fromkeys(ref.project_id for ref in usage.items))
         items: list[dict[str, Any]] = []
         for project_id in project_ids:
             project = project_service.get_project(project_id)
@@ -579,7 +591,9 @@ def _execute_shortage(
         "bom_version_id": version.id,
         "version": version.version,
         "planned_quantity": planned_quantity,
+        "multi_level": shortage.is_multi_level,
         "pending": [item.model_dump(mode="json") for item in shortage.pending],
+        "excluded": [item.model_dump(mode="json") for item in shortage.excluded],
     }
     return (
         AiSearchResultView(
@@ -626,6 +640,99 @@ def _execute_purchase_orders(
             total=page.total,
             page=page.page,
             page_size=page.page_size,
+            resolved=resolved,
+        ),
+        resolved,
+    )
+
+
+def _execute_bom_diff(
+    service: AiService, query: Any, limit: int
+) -> tuple[AiSearchResultView, dict[str, Any]]:
+    project_service = ProjectService(service.db)
+    page = project_service.list_projects(page=PageParams(page=1, page_size=50), q=query.project)
+    cleaned = query.project.strip().casefold()
+    matches = [
+        project
+        for project in page.items
+        if project.code.casefold() == cleaned or project.name.casefold() == cleaned
+    ]
+    if len(matches) > 1:
+        raise AppError(
+            "ai_query_ambiguous",
+            "Project reference is ambiguous",
+            status_code=422,
+            details={"field": "project", "value": query.project},
+        )
+    if not matches:
+        raise AppError(
+            "ai_query_unresolved",
+            "Project could not be resolved",
+            status_code=422,
+            details={"field": "project", "value": query.project},
+        )
+    project = project_service.get_project(matches[0].id)
+    boms = project_service.list_boms_for_project(project.id)
+    if not boms:
+        raise AppError(
+            "ai_query_unresolved",
+            "Project has no BOM",
+            status_code=422,
+            details={"project_id": project.id},
+        )
+    bom = None
+    if query.bom:
+        cleaned_bom = query.bom.strip().casefold()
+        bom_matches = [
+            item
+            for item in boms
+            if item.code.casefold() == cleaned_bom or item.name.casefold() == cleaned_bom
+        ]
+        if len(bom_matches) > 1:
+            raise AppError("ai_query_ambiguous", "BOM reference is ambiguous", status_code=422)
+        bom = bom_matches[0] if bom_matches else None
+    elif len(boms) == 1:
+        bom = boms[0]
+    if bom is None:
+        raise AppError(
+            "ai_query_unresolved",
+            "Specify a BOM code or name for this project",
+            status_code=422,
+            details={"project_id": project.id},
+        )
+    base_version = next(
+        (item for item in bom.versions if item.version == query.base_version.strip()), None
+    )
+    other_version = next(
+        (item for item in bom.versions if item.version == query.other_version.strip()), None
+    )
+    if base_version is None or other_version is None:
+        raise AppError(
+            "ai_query_unresolved",
+            "BOM version could not be resolved",
+            status_code=422,
+            details={
+                "bom_id": bom.id,
+                "base_version": query.base_version,
+                "other_version": query.other_version,
+                "available": [item.version for item in bom.versions],
+            },
+        )
+    diff = project_service.get_version_diff(base_version.id, other_version.id)
+    resolved = {
+        "project": {"id": project.id, "code": project.code, "name": project.name},
+        "bom": {"id": bom.id, "code": bom.code, "name": bom.name},
+        "base_version": {"id": base_version.id, "version": base_version.version},
+        "other_version": {"id": other_version.id, "version": other_version.version},
+        "summary": diff.summary.model_dump(mode="json"),
+    }
+    return (
+        AiSearchResultView(
+            target="bom_diff",
+            items=[change.model_dump(mode="json") for change in diff.changes][:limit],
+            total=len(diff.changes),
+            page=1,
+            page_size=limit,
             resolved=resolved,
         ),
         resolved,
@@ -711,6 +818,13 @@ def run_nl_search(
                 )
             result, resolved = _execute_part_usage(service, parsed.part_usage, limit)
             conditions = {"target": "part_usage", **resolved}
+        elif parsed.target == "bom_diff":
+            if parsed.bom_diff is None:
+                raise AiProviderError(
+                    "ai_schema_invalid", "AI query did not include BOM diff filters"
+                )
+            result, resolved = _execute_bom_diff(service, parsed.bom_diff, limit)
+            conditions = {"target": "bom_diff", **resolved}
         else:  # pragma: no cover - Literal validation
             raise AiProviderError("ai_schema_invalid", "Unsupported AI query target")
         service._complete_job(

@@ -1,6 +1,6 @@
 # PartStow — 开发指南
 
-> 状态：V1.1.0 Intelligence & Connectivity 开发树已实现（版本号 1.1.0，基于 tag `v1.0.0`），已按用户授权提交、推送并创建/推送 tag `v1.1.0`；未发布 Docker 镜像/Release。本文命令已在本地环境中验证（除特别标注外）；Docker 构建因当前开发环境无法访问 Docker 守护进程而未实际执行；真实 Authelia 4.39.28 与目标 MCP 客户端兼容性未在本版本重跑；真实 DigiKey/AI Provider 凭据未提供，Provider/AI 仅完成适配器与契约测试。验证记录见 [V1.1.0 验收报告](acceptance-v1.1.0.md)；v1.0.0 历史见 [V1.0.0 验收报告](acceptance-v1.0.0.md)。
+> 状态：V1.2.0 BOM Engineering 开发树已实现（版本号 1.2.0，基于 tag `v1.1.0`），已提交并推送 `main`；未创建 tag、未发布 Docker 镜像/Release。本文命令已在本地环境中验证（除特别标注外）；Docker 构建因当前开发环境无法访问 Docker 守护进程而未实际执行；真实 Authelia 4.39.28 与目标 MCP 客户端兼容性未在本版本重跑；真实 DigiKey/AI Provider 凭据未提供，Provider/AI 仅完成适配器与契约测试。验证记录见 [V1.2.0 验收报告](acceptance-v1.2.0.md)；v1.1.0 历史见 [V1.1.0 验收报告](acceptance-v1.1.0.md)。
 
 ## 1. 技术栈及版本
 
@@ -130,7 +130,7 @@ cd backend
 # PostgreSQL 全套测试（自动使用嵌入式 PostgreSQL）
 .venv/bin/pytest -q --db=postgres
 
-# 迁移测试：空库升降级、V0.1.0→head、V0.2.0→V1.0.0、V1.0.0 非空数据→V1.1.0
+# 迁移测试：空库升降级、V0.1.0→head、V0.2.0→V1.0.0、V1.0.0→V1.1.0、V1.1.0 非空数据→V1.2.0
 .venv/bin/pytest tests/test_migrations.py tests/test_workflow_migrations.py tests/test_v1_migrations.py -q
 .venv/bin/pytest tests/test_migrations.py tests/test_workflow_migrations.py tests/test_v1_migrations.py -q --db=postgres
 
@@ -139,6 +139,9 @@ cd backend
 
 # V1.1 功能测试（AI/Webhook/MCP/比较，包含官方 MCP Python SDK 客户端真实 HTTP 流程）
 .venv/bin/pytest tests/test_ai.py tests/test_webhooks.py tests/test_mcp.py tests/test_mcp_client_integration.py -q
+
+# V1.2 BOM Engineering 测试（工程属性/复制/树/校验/批量/导入模板与策略/多根计划/导出/AI/MCP）
+.venv/bin/pytest tests/test_bom_engineering.py -q
 
 # 真实 MCP 客户端端到端（测试内启动真实 uvicorn + 使用官方 SDK ClientSession）
 .venv/bin/pytest tests/test_mcp_client_integration.py -q
@@ -168,7 +171,7 @@ pip-audit -r requirements.lock
 (cd ../frontend && npm audit --omit=dev --audit-level=high)
 
 # 容器构建（需要可用的 Docker 守护进程；本开发环境未验证）
-docker build -t partstow:1.1.0 .
+docker build -t partstow:1.2.0 .
 ```
 
 测试中使用的数据库是临时 SQLite 文件或嵌入式 PostgreSQL，不会连接生产库。未执行的检查必须在任务或 PR 中明确写出，不得将“未执行”写成“通过”。
@@ -178,7 +181,7 @@ docker build -t partstow:1.1.0 .
 ## 5. 数据库与迁移规则
 
 - 表结构由 SQLAlchemy 模型定义，Alembic 迁移是唯一的结构变更入口。
-- 当前迁移版本：`d5f8a2c9e1b7`（V0.1.0 schema `372e7769954c` + V0.2.0 `f93d81d608cb` + V1.0.0 `b1e4f7a9c2d3` + V1.1.0 AI/Webhook 表/索引）；`down_revision=b1e4f7a9c2d3`，仅新增表/索引，不修改 v1.0.0 列语义。
+- 当前迁移版本：`9e4c2a7b1f63`（V0.1.0 schema `372e7769954c` + V0.2.0 `f93d81d608cb` + V1.0.0 `b1e4f7a9c2d3` + V1.1.0 AI/Webhook 表/索引 + V1.2.0 BOM 工程列/约束/索引与 `import_templates` 表）；`down_revision=d5f8a2c9e1b7`，V1.2.0 迁移只新增列/索引/约束，不修改既有列语义。
 - 修改模型后必须生成迁移并在 SQLite、PostgreSQL 上执行升级测试；如涉及降级，附降级说明。
 - 初始迁移内置角色（Admin、Editor、Operator、Viewer）与物料内部编号序列 `part`。
 - 数量使用 `BIGINT` 标度整数；API 使用十进制字符串，禁止二进制浮点。

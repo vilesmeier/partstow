@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import JSON, CheckConstraint, ForeignKey, Index, String
+from sqlalchemy import JSON, CheckConstraint, ForeignKey, Index, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base, TimestampMixin, UUIDPrimaryKeyMixin
@@ -35,3 +35,19 @@ class ImportJob(Base, UUIDPrimaryKeyMixin, TimestampMixin):
         String(36), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
     )
     committed_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+
+
+class ImportTemplate(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    __tablename__ = "import_templates"
+    __table_args__ = (
+        UniqueConstraint("import_type", "name", name="uq_import_templates_type_name"),
+        Index("ix_import_templates_import_type", "import_type"),
+    )
+
+    import_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    description: Mapped[str | None] = mapped_column(String(500))
+    mapping_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
+    created_by: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="SET NULL")
+    )

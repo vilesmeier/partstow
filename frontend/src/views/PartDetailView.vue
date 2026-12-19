@@ -16,6 +16,7 @@ import StatusTag from '@/components/StatusTag.vue'
 import AlternativePartsPanel from '@/components/part/AlternativePartsPanel.vue'
 import AttachmentPanel from '@/components/part/AttachmentPanel.vue'
 import DatasheetAiPanel from '@/components/part/DatasheetAiPanel.vue'
+import PartWhereUsedPanel from '@/components/part/PartWhereUsedPanel.vue'
 import SupplierPartsPanel from '@/components/part/SupplierPartsPanel.vue'
 import ExternalCandidateSearch from '@/components/external/ExternalCandidateSearch.vue'
 import ExternalCompareModal from '@/components/external/ExternalCompareModal.vue'
@@ -368,56 +369,7 @@ onMounted(() => {
         @applied="onDatasheetApplied"
       />
 
-      <div class="ps-card">
-        <div class="ps-section-title">
-          <span>项目与 BOM 引用</span>
-          <span class="ps-muted">{{ part.project_references.length }} 条</span>
-        </div>
-        <div v-if="part.project_references.length" class="ps-table-wrap">
-          <table class="ps-table">
-            <thead>
-              <tr>
-                <th>项目</th>
-                <th>BOM / 版本</th>
-                <th>版本状态</th>
-                <th>位号</th>
-                <th class="ps-num">单板数量</th>
-                <th class="ps-num">排序</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="ref in part.project_references" :key="`${ref.bom_version_id}-${ref.bom_item_id}`">
-                <td>
-                  <RouterLink
-                    class="ps-link ps-mono"
-                    :to="{ name: 'project-detail', params: { id: ref.project_id } }"
-                  >
-                    {{ ref.project_code }}
-                  </RouterLink>
-                  <div class="ps-muted">{{ ref.project_name }}</div>
-                </td>
-                <td>
-                  <RouterLink
-                    class="ps-link"
-                    :to="{
-                      name: 'bom-detail',
-                      params: { id: ref.bom_id },
-                      query: { version: ref.bom_version_id },
-                    }"
-                  >
-                    {{ ref.bom_code }} · {{ ref.bom_name }} / {{ ref.version }}
-                  </RouterLink>
-                </td>
-                <td><StatusTag kind="bomVersion" :value="ref.state" /></td>
-                <td class="ps-wrap">{{ ref.designators || '—' }}</td>
-                <td class="ps-num">{{ formatQuantity(ref.quantity, ref.unit) }}</td>
-                <td class="ps-num">{{ ref.sort_order }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <div v-else class="ps-empty">该物料尚未被任何 BOM 引用</div>
-      </div>
+      <PartWhereUsedPanel :part-id="part.id" />
 
       <div class="ps-card">
         <div class="ps-section-title">

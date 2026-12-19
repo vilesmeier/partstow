@@ -13,6 +13,10 @@ from app.api.deps import (
 )
 from app.core.schemas import Page
 from app.modules.auth.permissions import PERMISSION_PURCHASE_WRITE
+from app.modules.project.schemas import (
+    BomPlanConversionRequest,
+    BomPlanConversionResult,
+)
 from app.modules.purchase.receipt import PurchaseReceiptService
 from app.modules.purchase.schemas import (
     LowStockGenerateRequest,
@@ -127,6 +131,19 @@ def create_low_stock_requests(
     ctx: ServiceContextDep,
 ) -> LowStockGenerationResult:
     return PurchaseService(db).generate_low_stock_requests(ctx, payload)
+
+
+@purchase_request_write.post(
+    "/from-shortage-plan",
+    response_model=BomPlanConversionResult,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_plan_shortage_requests(
+    payload: BomPlanConversionRequest,
+    db: DatabaseDep,
+    ctx: ServiceContextDep,
+) -> BomPlanConversionResult:
+    return PurchaseService(db).create_requests_from_plan(ctx, payload)
 
 
 @purchase_order_read.get("", response_model=Page[PurchaseOrderSummary])

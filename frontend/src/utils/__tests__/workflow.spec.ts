@@ -34,8 +34,10 @@ function shortagePart(overrides: Partial<ShortagePartView> = {}): ShortagePartVi
     realtime_shortage: '6',
     projected_shortage: '0',
     stock_locations: [],
+    stock_lots: [],
     bom_item_ids: ['item-1'],
     designators: ['C1'],
+    sources: [],
     ...overrides,
   }
 }
@@ -53,8 +55,12 @@ function shortage(parts: ShortagePartView[]): ShortageView {
     state: 'released',
     planned_quantity: 8,
     calculated_at: '2026-12-18T00:00:00Z',
+    is_multi_level: false,
+    ready_now: false,
+    ready_projected: true,
     parts,
     pending: [],
+    excluded: [],
   }
 }
 
@@ -198,6 +204,16 @@ describe('parseBomImportRowData', () => {
       raw_manufacturer: 'ACME',
       raw_name: 'Cap',
       raw_package: '0603',
+      raw_description: 'Ceramic capacitor',
+      raw_supplier: 'DigiKey',
+      raw_supplier_sku: 'CAP-CLICK',
+      note: 'preferred',
+      source: 'Altium',
+      line_no: 7,
+      enabled: false,
+      existing_item_id: 'item-1',
+      changed_fields: ['quantity', 'enabled'],
+      changed: true,
       candidates: [
         {
           part_id: 'part-9',
@@ -219,6 +235,13 @@ describe('parseBomImportRowData', () => {
     expect(parsed?.candidates).toHaveLength(1)
     expect(parsed?.candidates[0]?.internal_code).toBe('P-009')
     expect(parsed?.raw_mpn).toBe('10uF')
+    expect(parsed?.raw_description).toBe('Ceramic capacitor')
+    expect(parsed?.raw_supplier_sku).toBe('CAP-CLICK')
+    expect(parsed?.line_no).toBe(7)
+    expect(parsed?.enabled).toBe(false)
+    expect(parsed?.existing_item_id).toBe('item-1')
+    expect(parsed?.changed_fields).toEqual(['quantity', 'enabled'])
+    expect(parsed?.changed).toBe(true)
   })
 
   it('returns null for non-object data', () => {

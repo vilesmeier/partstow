@@ -18,7 +18,7 @@ from app.modules.category.models import (
     ParameterValue,
 )
 from app.modules.external.models import ExternalDataRecord
-from app.modules.import_export.models import ImportJob
+from app.modules.import_export.models import ImportJob, ImportTemplate
 from app.modules.inventory.models import (
     Location,
     StockItem,
@@ -65,6 +65,7 @@ __all__ = [
     "CodeSequence",
     "ExternalDataRecord",
     "ImportJob",
+    "ImportTemplate",
     "IdempotencyKey",
     "Location",
     "Manufacturer",

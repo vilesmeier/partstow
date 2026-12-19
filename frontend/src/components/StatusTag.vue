@@ -62,6 +62,10 @@ const MAPS: Record<string, Record<string, Entry>> = {
     released: { label: '已发布', type: 'success' },
     archived: { label: '已归档', type: 'default' },
   },
+  bomStatus: {
+    active: { label: '启用', type: 'success' },
+    archived: { label: '已归档', type: 'default' },
+  },
   requestSource: {
     manual: { label: '手工', type: 'info' },
     shortage: { label: '缺料', type: 'warning' },

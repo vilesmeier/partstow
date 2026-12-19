@@ -228,6 +228,7 @@ class PartProjectReferenceView(BaseModel):
     quantity_scale: int
     unit: str
     sort_order: int
+    dnp: bool = False
 
 
 class PartPurchaseHistoryView(BaseModel):

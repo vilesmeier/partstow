@@ -4,7 +4,62 @@
 
 ## [Unreleased]
 
-（1.0.0 变更见下方；已按维护者授权提交、推送并创建 v1.0.0 tag；未发布 Docker 镜像或 Release 产物。）
+（V1.2.0 已实现，版本号 1.2.0；**已提交并推送 `main`；未创建 tag、未发布 Docker 镜像或 Release**；变更见下方 `[1.2.0]` 条目。V1.1.0 已创建并推送 tag；未发布镜像/Release。）
+
+## [1.2.0] - 2026-12-19（已提交并推送 `main`；未创建 tag、未发布镜像/Release）
+
+> 完成 v1.2.0 BOM Engineering 开发树实现与验证。需求以维护者提供的 [V1.2.0 需求文件](docs/PartStow-v1.2.0-Requirements.md) 为准，按 BOM-01～BOM-14、UI-10、QA-05 实施，未扩展范围。Docker 镜像构建/容器启动因当前开发环境无法访问 Docker 守护进程未执行。证据见 [V1.2.0 实现状态](docs/implementation-status-v1.2.0.md) 与 [V1.2.0 验收报告](docs/acceptance-v1.2.0.md)。
+
+### Added
+
+- BOM-01：BOM 工程档案、类型/描述/设计版本/PCB 版本/资料链接/维护人/状态与全局 BOM 列表筛选；BOM 复制到启用项目生成独立 BOM/草稿版本并保留快照与稳定身份；归档/恢复；后端写操作继续要求 `bom.write`。
+- BOM-02：单行/批量 creates/updates/deletes 原子编辑；最终状态位号唯一、范围展开、DNP 与启用/停用；原始描述/供应商/料号/来源/行号；明细稳定 `origin_item_id` 与 `expected_revision` 并发冲突；审计与 `bom.items.changed` 事件。
+- BOM-03：固定子 BOM 版本引用、发布/复制快照、仅已发布/归档可引用、草稿/循环/深度/计数单位拒绝；BOM 树接口返回固定子版本、节点/问题清单；子 BOM 父级 Where-used 与已发布升级候选/差异摘要。
+- BOM-04：多级递归展开、固定精度 Decimal、需求聚合、DNP/停用排除、来源路径/根乘数、批次/库位、齐套标记、节点/时间上限告警、待处理原因；循环/缺失/超深不静默计为零。
+- BOM-05：版本前序关系、设计版本/文档/内容修订号；发布前校验接口；发布/归档锁定；BOM 归档/恢复；复制保留历史快照与稳定身份。
+- BOM-06：版本差异支持跨 BOM、稳定身份优先匹配、字段级差异、计划数量用量影响、父级引用、采购申请与缺口变化；差异导出/AI/MCP 复用。
+- BOM-07：内置 Altium/KiCad/PartStow/通用 BOM 模板与自定义映射模板；XLSX 工作表选择、CSV 编码、更多字段/别名；模板保存/删除。
+- BOM-08：内部编号/制造商+MPN/供应商 SKU 匹配优先级；封装冲突、型号歧义、缺制造商不自动绑定；追加/更新/替换策略；增量差异预览与移出/未变明细；重复位号/重复文件/预览后版本并发拒绝。
+- BOM-09：物料 Where-used 增加 BOM 类型、版本范围、引用范围过滤/导出；子 BOM Where-used 支持版本、项目、状态、直接/间接、旧版引用筛选与当前版本标记。
+- BOM-10：多根/多项目备料计划分析、根计划重叠检测与确认、库存/在途全局只计一次、聚合需求、聚合与树形视图数据、批次/库位、齐套、待处理/排除；`POST /shortage-plans/analyze`。
+- BOM-11：多根计划转采购申请，每物料按计划签名生成并记录全部根/路径/根乘数/原始行；同一计划重复提交拒绝；单根缺料转化与合并/已分配口径回归。
+- BOM-12：原始/层级/展开（有效叶子与累计需求）/聚合/缺料/差异/采购需求 CSV/XLSX；展开/聚合/差异要求明确制作数量；DNP/停用默认排除、公式注入保护。
+- BOM-13：AI 版本差异/缺料/导入摘要（只读、确认后发送、Schema 校验）；BOM 未匹配行的智能建档入口带入原始型号/描述/封装/供应商料号；复用既有 AI 搜索/比较与 Provider。
+- BOM-14：MCP 只读工具 `compare_bom_versions`、`get_bom_tree`、`explode_bom`、`get_bom_usage`、`analyze_bom_plan` 与树/父级引用 Resource；REST 新端点；Webhook BOM 事件继续复用事务型 Outbox；Scope/审计/只读约束与官方 MCP 客户端回归。
+- UI-10：BOM 列表与复制、BOM 工程信息/归档、批量编辑、校验、树、父级引用、子版本升级、版本差异/影响/AI 摘要、缺料批次/齐套/AI 摘要、导入模板/策略/工作表/编码/增量差异、备料分析页、多来源采购追溯、BOM 未匹配行智能建档入口。
+- QA-05：新增 `tests/test_bom_v12_requirements.py` 4 项端到端测试；迁移测试覆盖所有新增列/表/默认值/`origin_item_id` 回填与回退；前端端点/解析测试扩展；全套 SQLite/PostgreSQL 回归。
+- 数据库迁移 `9e4c2a7b1f63`（down_revision `d5f8a2c9e1b7`）在同一版本内补齐工程属性、版本前序/修订、明细启用/来源/供应商/稳定身份与 `import_templates` 表；SQLite/PostgreSQL v1.1.0 非空数据升级/回退测试通过。
+- 测试/文档：新增 ADR-0008、v1.2 实现状态与验收报告；同步 README/AGENTS/PRD/FEATURES/ROADMAP/ARCHITECTURE/API/用户指南/部署/备份/开发指南。
+
+### Changed
+
+- 版本号、后端包、前端包、package-lock、Dockerfile 标签、Compose 镜像标签更新为 `1.2.0`；无新增环境变量、无新增运行时依赖。
+- BOM 相关响应增加工程属性、版本前序/修订/校验/树/升级、明细启用/来源/供应商、库存批次、齐套、计划、差异影响、导入模板/增量差异等字段；保留既有字段与请求兼容；
+- `GET /exports/bom-exploded` 语义调整为“有效叶子行与累计需求”，新增 `GET /exports/bom-hierarchy` 表示原逐层导出；需要原行为的调用方应改用 `bom-hierarchy`，使用 `bom-exploded`/`bom-aggregate`/`bom-diff` 时需显式提供 `planned_quantity`。
+- 版本差异由同 BOM 限制扩展为允许跨 BOM，并通过 `base_bom_*`/`other_bom_*` 明确结果；复制草稿保留历史快照与稳定身份。
+- 文档导航、README、AGENTS、PRD、FEATURES、ROADMAP、架构、API、用户指南、部署、备份、开发指南与项目版本同步到 v1.2.0；v1.1.0 及更早记录保留为历史。
+
+### Fixed
+
+- 版本复制/发布/导入/批量编辑共享草稿锁定与位号唯一性规则；范围位号、交换位号、子 BOM 引用和停用行不再遗漏校验。
+- 多级缺料沿用固定精度规则，DNP/停用与子版本异常不再被静默计为零；单位/精度/节点/时间限制进入待处理，结果不完整时齐套标记为否。
+- 导入复用版本修订校验，预览后被并发修改的草稿导入会返回冲突，不会覆盖新数据。
+- 复制 BOM/版本不再丢失已发布快照与稳定明细身份；版本差异匹配优先稳定身份，降低拆分行误判。
+
+### Security
+
+- 新读写接口沿用 `bom.write`、`purchase.write`、登录读取权限与 API Token Scope；Where-used/差异/导出/计划分析不绕过后端 RBAC；只读分析 POST 按项目读取 Scope 校验。
+- MCP 仍只提供只读工具/资源，无写入/SQL/文件/命令工具；AI 摘要/目标仍只用受控结构化数据，所有 AI 发送需显式确认；Webhook BOM 事件仍事务内 Outbox、沿用签名/重试/SSRF 与密钥保护。
+- 无新外部依赖或凭据配置；新导出继续做公式注入前缀保护；导入模板管理仍要求 BOM 写权限。
+
+### Verification
+
+- SQLite `pytest -q`：182 tests collected，通过（仅 PostgreSQL 专属测试跳过）。
+- PostgreSQL `pytest -q --db=postgres`：182 tests collected，通过（仅 SQLite 专属测试跳过）。
+- `ruff check app tests scripts` 通过；`ruff format --check app tests scripts` 通过。
+- 前端 `npm test`：7 files / 59 tests passed；`vue-tsc --noEmit`、`npm run build` 通过。
+- v1.1.0 非空数据库升级/回退在 SQLite/PostgreSQL 通过；Docker 配置 `docker compose config -q` 通过。
+- Docker 镜像构建/容器启动/数据卷升级未在当前环境执行（Docker socket 无权限）；浏览器 E2E 因无 Chromium 未执行；真实 AI Provider/供应商/Webhook/Authelia/安全审计未验收；详见 [V1.2.0 验收报告](docs/acceptance-v1.2.0.md)。
 
 ## [1.1.0] - 2026-12-18（已创建并推送 tag `v1.1.0`；未发布镜像/Release）
 

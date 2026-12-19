@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import json
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -15,6 +17,7 @@ from app.core.schemas import Page, make_page
 from app.core.types import utcnow
 from app.core.units import format_scaled, parse_scaled
 from app.models import (
+    BomItem,
     BomVersion,
     Part,
     Project,
@@ -35,12 +38,18 @@ from app.modules.material.service import (
     _flush,
 )
 from app.modules.project.schemas import (
+    BomPlanConversionRequest,
+    BomPlanConversionResult,
     BomVersionConversionCreatedItem,
     ShortageBasis,
     ShortageConversionRequest,
     ShortageConversionResult,
 )
-from app.modules.project.shortage import analyze_shortage, load_version_for_shortage
+from app.modules.project.shortage import (
+    analyze_plan,
+    analyze_shortage,
+    load_version_for_shortage,
+)
 from app.modules.purchase.allocation import proportional_allocations
 from app.modules.purchase.availability import in_transit_quantities
 from app.modules.purchase.events import publish_purchase_order_event
@@ -761,12 +770,27 @@ class PurchaseService:
                         "dedupe_keys": sorted(row[1] for row in existing),
                     },
                 )
-            version_items = {item.id: item for item in version.items}
+            leaf_ids = {
+                source.leaf_bom_item_id
+                for analysis_item in analysis.parts
+                for source in analysis_item.sources
+            }
+            leaf_items = (
+                {
+                    bom_item.id: bom_item
+                    for bom_item in session.scalars(
+                        select(BomItem).where(BomItem.id.in_(sorted(leaf_ids)))
+                    ).all()
+                }
+                if leaf_ids
+                else {}
+            )
             created: list[BomVersionConversionCreatedItem] = []
             for item, quantity, part in selected:
                 raw_lines = []
-                for bom_item_id in item.bom_item_ids:
-                    bom_item = version_items.get(bom_item_id)
+                for source in item.sources:
+                    leaf_step = source.path[-1]
+                    bom_item = leaf_items.get(leaf_step.bom_item_id)
                     if bom_item is None:
                         continue
                     raw_lines.append(
@@ -780,6 +804,13 @@ class PurchaseService:
                             "raw_mpn": bom_item.raw_mpn,
                             "raw_name": bom_item.raw_name,
                             "raw_package": bom_item.raw_package,
+                            "bom_id": leaf_step.bom_id,
+                            "bom_code": leaf_step.bom_code,
+                            "bom_version_id": leaf_step.bom_version_id,
+                            "bom_version": leaf_step.version,
+                            "level": source.level,
+                            "per_unit_quantity": source.per_unit_quantity,
+                            "path": [step.model_dump(mode="json") for step in source.path],
                         }
                     )
                 source_ref = {
@@ -799,6 +830,7 @@ class PurchaseService:
                     "in_transit": item.in_transit,
                     "realtime_shortage": item.realtime_shortage,
                     "projected_shortage": item.projected_shortage,
+                    "multi_level": analysis.is_multi_level,
                     "bom_items": raw_lines,
                 }
                 dedupe_key = (
@@ -851,6 +883,257 @@ class PurchaseService:
                 planned_quantity=analysis.planned_quantity,
                 basis=payload.basis,
                 created=created,
+            )
+
+        return self.db.run_write(operation)
+
+    def create_requests_from_plan(
+        self, ctx: ServiceContext, payload: BomPlanConversionRequest
+    ) -> BomPlanConversionResult:
+        def operation(session: Session) -> BomPlanConversionResult:
+            roots = []
+            for root in payload.roots:
+                version = load_version_for_shortage(session, root.bom_version_id)
+                roots.append((version, root.planned_quantity))
+            analysis = analyze_plan(session, roots, confirm_overlap=payload.confirm_overlap)
+            analysis_by_part = {item.part_id: item for item in analysis.parts}
+            notes = _clean_text(payload.notes, "notes", 2000)
+            selected: list[tuple[Any, int, Part]] = []
+            if payload.items is None:
+                for item in analysis.parts:
+                    part = session.get(Part, item.part_id)
+                    if part is None or part.status != "active":
+                        continue
+                    shortage = parse_scaled(
+                        item.realtime_shortage
+                        if payload.basis == "realtime"
+                        else item.projected_shortage,
+                        part.quantity_scale,
+                        "quantity",
+                    )
+                    if shortage > 0:
+                        selected.append((item, shortage, part))
+            else:
+                seen_parts: set[str] = set()
+                for entry in payload.items:
+                    if entry.part_id in seen_parts:
+                        raise DomainValidationError(
+                            "Duplicate part in shortage conversion",
+                            code="duplicate_purchase_request_part",
+                        )
+                    seen_parts.add(entry.part_id)
+                    item = analysis_by_part.get(entry.part_id)
+                    if item is None:
+                        raise DomainValidationError(
+                            "Part is not present in the shortage plan result",
+                            code="part_not_in_shortage",
+                            details={"part_id": entry.part_id},
+                        )
+                    part = session.get(Part, entry.part_id)
+                    if part is None:
+                        raise NotFoundError("Part not found", code="part_not_found")
+                    if part.status != "active":
+                        raise DomainValidationError(
+                            "Only active parts can be purchased",
+                            code="part_not_purchasable",
+                            details={"part_id": part.id, "status": part.status},
+                        )
+                    try:
+                        quantity = parse_scaled(entry.quantity, part.quantity_scale, "quantity")
+                    except ValueError as exc:
+                        raise DomainValidationError(str(exc), code="invalid_quantity") from exc
+                    if quantity <= 0:
+                        raise DomainValidationError(
+                            "quantity must be greater than zero",
+                            code="invalid_quantity",
+                        )
+                    shortage = parse_scaled(
+                        item.realtime_shortage
+                        if payload.basis == "realtime"
+                        else item.projected_shortage,
+                        part.quantity_scale,
+                        "quantity",
+                    )
+                    if shortage <= 0:
+                        raise DomainValidationError(
+                            "Selected part has no shortage for the chosen basis",
+                            code="no_current_shortage",
+                            details={"part_id": part.id},
+                        )
+                    if quantity > shortage:
+                        raise DomainValidationError(
+                            "quantity exceeds the calculated shortage",
+                            code="quantity_exceeds_shortage",
+                            details={
+                                "part_id": part.id,
+                                "shortage": format_scaled(shortage, part.quantity_scale),
+                            },
+                        )
+                    selected.append((item, quantity, part))
+            root_signature = sorted(
+                (
+                    root.bom_version_id,
+                    root.planned_quantity,
+                )
+                for root in payload.roots
+            )
+            plan_hash = hashlib.sha256(
+                json.dumps(root_signature, separators=(",", ":")).encode("utf-8")
+            ).hexdigest()[:24]
+            single_root = len(analysis.roots) == 1
+            all_same_project = len({root.project_id for root in analysis.roots}) == 1
+            project_id = analysis.roots[0].project_id if all_same_project else None
+            bom_version_id = analysis.roots[0].bom_version_id if single_root else None
+            planned_quantity = analysis.roots[0].planned_quantity if single_root else None
+            dedupe_keys = []
+            for item, _quantity, part in selected:
+                if single_root:
+                    dedupe_key = (
+                        f"shortage:{analysis.roots[0].project_id}:"
+                        f"{analysis.roots[0].bom_version_id}:{part.id}:"
+                        f"{analysis.roots[0].planned_quantity}"
+                    )
+                else:
+                    dedupe_key = f"shortage-plan:{plan_hash}:{part.id}"
+                dedupe_keys.append((item, part, dedupe_key))
+            existing = list(
+                session.scalars(
+                    select(PurchaseRequest)
+                    .where(
+                        PurchaseRequest.dedupe_key.in_(
+                            [dedupe_key for _, _, dedupe_key in dedupe_keys]
+                        )
+                    )
+                    .order_by(PurchaseRequest.id)
+                ).all()
+            )
+            if existing:
+                raise ConflictError(
+                    "purchase_request_exists",
+                    "A purchase request already exists for this BOM plan",
+                    details={
+                        "dedupe_keys": sorted(
+                            request.dedupe_key for request in existing if request.dedupe_key
+                        ),
+                        "request_ids": sorted(request.id for request in existing),
+                    },
+                )
+            leaf_ids = {
+                source.leaf_bom_item_id
+                for item, _quantity, _part in selected
+                for source in item.sources
+            }
+            leaf_items = (
+                {
+                    bom_item.id: bom_item
+                    for bom_item in session.scalars(
+                        select(BomItem).where(BomItem.id.in_(sorted(leaf_ids)))
+                    ).all()
+                }
+                if leaf_ids
+                else {}
+            )
+            roots_payload = [root.model_dump(mode="json") for root in analysis.roots]
+            created: list[BomVersionConversionCreatedItem] = []
+            for (item, quantity, part), (_, _, dedupe_key) in zip(
+                selected, dedupe_keys, strict=True
+            ):
+                raw_lines = []
+                for source in item.sources:
+                    leaf_step = source.path[-1]
+                    bom_item = leaf_items.get(leaf_step.bom_item_id)
+                    if bom_item is None:
+                        continue
+                    raw_lines.append(
+                        {
+                            "bom_item_id": bom_item.id,
+                            "designators": bom_item.designators,
+                            "quantity": format_scaled(bom_item.quantity, bom_item.quantity_scale),
+                            "unit": bom_item.unit,
+                            "raw_internal_code": bom_item.raw_internal_code,
+                            "raw_manufacturer": bom_item.raw_manufacturer,
+                            "raw_mpn": bom_item.raw_mpn,
+                            "raw_name": bom_item.raw_name,
+                            "raw_package": bom_item.raw_package,
+                            "bom_id": leaf_step.bom_id,
+                            "bom_code": leaf_step.bom_code,
+                            "bom_version_id": leaf_step.bom_version_id,
+                            "bom_version": leaf_step.version,
+                            "level": source.level,
+                            "root_multiplier": source.root_multiplier,
+                            "per_unit_quantity": source.per_unit_quantity,
+                            "path": [step.model_dump(mode="json") for step in source.path],
+                        }
+                    )
+                source_ref: dict[str, Any] = {
+                    "roots": roots_payload,
+                    "basis": payload.basis,
+                    "calculated_at": analysis.calculated_at.isoformat(),
+                    "requirement": item.requirement,
+                    "available_stock": item.available_stock,
+                    "in_transit": item.in_transit,
+                    "realtime_shortage": item.realtime_shortage,
+                    "projected_shortage": item.projected_shortage,
+                    "multi_level": analysis.is_multi_level,
+                    "bom_items": raw_lines,
+                }
+                if single_root:
+                    root = analysis.roots[0]
+                    source_ref.update(
+                        {
+                            "project_id": root.project_id,
+                            "project_code": root.project_code,
+                            "project_name": root.project_name,
+                            "bom_id": root.bom_id,
+                            "bom_code": root.bom_code,
+                            "bom_name": root.bom_name,
+                            "bom_version_id": root.bom_version_id,
+                            "bom_version": root.version,
+                            "planned_quantity": root.planned_quantity,
+                        }
+                    )
+                request = PurchaseRequest(
+                    part_id=part.id,
+                    project_id=project_id,
+                    bom_version_id=bom_version_id,
+                    source_type="shortage",
+                    source_demand_qty=parse_scaled(
+                        item.requirement, part.quantity_scale, "quantity"
+                    ),
+                    requested_qty=quantity,
+                    planned_quantity=planned_quantity,
+                    basis=payload.basis,
+                    state="open",
+                    dedupe_key=dedupe_key,
+                    source_ref=source_ref,
+                    notes=notes,
+                )
+                session.add(request)
+                _flush(session)
+                record_audit(
+                    session,
+                    ctx,
+                    action="purchase_request.create_shortage_plan",
+                    target_type="purchase_request",
+                    target_id=request.id,
+                    summary=f"Created plan shortage purchase request for {part.internal_code}",
+                    details={
+                        "roots": root_signature,
+                        "basis": payload.basis,
+                        "requested_qty": format_scaled(quantity, part.quantity_scale),
+                        "source_demand_qty": item.requirement,
+                    },
+                )
+                created.append(
+                    BomVersionConversionCreatedItem(
+                        purchase_request_id=request.id,
+                        part_id=part.id,
+                        requested_qty=format_scaled(quantity, part.quantity_scale),
+                    )
+                )
+            _flush(session)
+            return BomPlanConversionResult(
+                basis=payload.basis, roots=analysis.roots, created=created
             )
 
         return self.db.run_write(operation)

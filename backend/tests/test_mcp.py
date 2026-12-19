@@ -29,6 +29,11 @@ TOOL_NAMES = {
     "get_project",
     "list_boms",
     "get_bom",
+    "compare_bom_versions",
+    "get_bom_tree",
+    "explode_bom",
+    "get_bom_usage",
+    "analyze_bom_plan",
     "analyze_shortage",
     "list_purchase_orders",
     "get_incoming_stock",
@@ -118,7 +123,7 @@ def test_mcp_disabled_by_default_and_requires_bearer(auth_client: TestClient):
     assert body["endpoint"].endswith("/mcp")
     assert {tool["name"] for tool in body["tools"]} == TOOL_NAMES
     assert all(tool["read_only"] for tool in body["tools"])
-    assert len(body["resources"]) == 5
+    assert len(body["resources"]) == 8
     assert len(body["prompts"]) == 5
     assert "OAuth" in body["oauth_note"]
     # Tokens cannot manage MCP settings or read its admin status.

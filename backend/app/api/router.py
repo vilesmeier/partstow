@@ -62,8 +62,10 @@ from app.modules.project.router import (
     bom_version_read,
     bom_version_write,
     bom_write,
+    part_usage_read,
     project_read,
     project_write,
+    shortage_plan_read,
 )
 from app.modules.purchase.router import (
     purchase_order_read,
@@ -115,6 +117,8 @@ for router in (
     bom_version_read,
     bom_version_purchase_write,
     bom_version_write,
+    part_usage_read,
+    shortage_plan_read,
     purchase_request_read,
     purchase_request_write,
     purchase_order_read,

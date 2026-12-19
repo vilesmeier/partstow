@@ -1,6 +1,6 @@
 # PartStow — REST API
 
-> 状态：V1.0.0 Stable 已在开发树实现，尚未提交、创建 tag 或正式发布。运行时 OpenAPI 位于 `GET /api/openapi.json`，Swagger UI 位于 `GET /api/docs`。本文记录当前开发树已交付资源；真实供应商 API 凭据验收待维护者提供授权。库存预留、通知、多语言等 P3 接口不在本版本中。
+> 状态：V1.2.0 BOM Engineering 开发树已实现（版本号 1.2.0，基于 v1.1.0；BOM-01～BOM-14、UI-10、QA-05），已提交并推送 `main`，未创建 tag、未发布镜像/Release；运行时 OpenAPI 位于 `GET /api/openapi.json`，Swagger UI 位于 `GET /api/docs`。本文记录当前开发树已交付资源；真实供应商/AI Provider 凭据、Docker 实机、真实 Authelia/MCP 客户端与独立安全审计待目标环境确认。库存预留、通知、多语言等 P3 接口不在本版本中。
 
 ## 1. 通用约定
 
@@ -142,6 +142,9 @@ OIDC 错误码包括 `oidc_state_invalid`、`oidc_state_expired`、`oidc_nonce_i
 | `POST /imports/preview` | `multipart/form-data`：`import_type`（`parts`/`opening_stock`/`bom`）、`file`、可选 `options` JSON。保存文件、生成预览并记录 ImportJob；只读业务数据 |
 | `GET /imports`、`GET /imports/{id}` | 导入任务记录、策略、文件摘要、预览/提交结果 |
 | `POST /imports/{id}/commit` | `{selected_rows?: [行号...]}`；重新校验后提交选中有效行；同一 job 重复提交返回原结果，不重复入库 |
+| `GET /import-templates?import_type=bom` | 列出内置与已保存的 BOM 字段映射模板（`ImportTemplateView`） |
+| `POST /import-templates` | 保存自定义模板 `{name,description?,field_mapping}`；需要 `bom.write` |
+| `DELETE /import-templates/{id}` | 删除自定义模板；内置模板返回 422 `builtin_template_locked`；需要 `bom.write` |
 
 `options` 字段：
 
@@ -151,11 +154,16 @@ OIDC 错误码包括 `oidc_state_invalid`、`oidc_state_expired`、`oidc_nonce_i
   "mode": "create",
   "match_field": "internal_code",
   "update_fields": ["name", "package"],
-  "bom_version_id": "可选，仅 bom 导入；目标必须是草稿版本"
+  "bom_version_id": "可选，仅 bom 导入；目标必须是草稿版本",
+  "bom_strategy": "append 或 update 或 replace，仅 bom 导入",
+  "template_id": "可选，内置或自定义 BOM 映射模板",
+  "sheet_name": "可选，XLSX 工作表名称",
+  "encoding": "可选，CSV 编码：utf-8-sig、utf-8、gb18030"
 }
 ```
 
-- 支持 `.csv`（UTF-8，带/不带 BOM）与 `.xlsx`（首个工作表）。
+- 支持 `.csv`（默认 `utf-8-sig`，可选 `utf-8`/`gb18030`）与 `.xlsx`（首个工作表；可用 `sheet_name` 选择，预览返回 `available_sheets`/`selected_sheet`）。
+- BOM 导入预览返回 `template_id/template_name`、`matched_rows/unmatched_rows/conflict_rows/error_rows` 与 `bom_diff`（`strategy/creates/updates/deletes/unchanged/conflicts/errors/removed_items/unchanged_items`）。提交结果包含 `deleted_rows`。
 - 未提供 `field_mapping` 时按中英文列名别名自动映射；物料创建模式还会把匹配某个参数 `key` 的列自动映射为 `param:<key>`。显式映射必须包含所需字段。
 - `parts` 创建模式必需映射 `name`、`category_code`、`base_unit`；可选 `internal_code/manufacturer/mpn/package/description/quantity_scale/min_stock/tags/status`。
 - `parts` 更新模式要求 `update_fields` 非空，支持 `name/manufacturer/mpn/package/description/min_stock/tags/status`；不支持在导入中修改分类、基础单位、quantity_scale 或动态参数。匹配字段由 `match_field` 决定：`internal_code` 或 `manufacturer_mpn`。
@@ -163,8 +171,11 @@ OIDC 错误码包括 `oidc_state_invalid`、`oidc_state_expired`、`oidc_nonce_i
 - 分类与制造商必须预先存在且启用；导入不会自动创建新分类或新制造商。标签可自动创建。
 - 重复内部编号、文件中重复行、同制造商+MPN 候选均会在预览中报错/提示；创建模式不隐式合并。
 - 期初库存必需映射 `internal_code`、`location_code`、`lot_code`、`quantity`；可选外部批号/来源/日期/备注。提交时通过 Inventory Service 生成真实入库流水，并在流水中记录 `import_job_id` 与行号；同一导入文件哈希不能重复提交。
-- BOM 导入只支持创建模式，要求 `bom_version_id` 指向草稿版本（项目未归档）；必需映射 `quantity`，并且至少映射 `internal_code/mpn/name/designators` 中一个。支持 AD 常见列：`Designator`、`MPN`、`Comment`（映射 name）、`Footprint`（映射 package）、`Quantity`、`Manufacturer`、`Unit`、内部料号等。
-- BOM 导入匹配按内部编号精确匹配 → 制造商+MPN 精确匹配 → 候选人工确认；模糊名称不自动绑定。歧义或未匹配行仍保留，候选物料放在预览行 `data.candidates`，告警如 `ambiguous_manufacturer_mpn`、`candidate_selection_required`、`no_part_match`；提交后可在 BOM 编辑器人工匹配。重复位号（含版本中已有位号）和非法数量使该行不可提交；单位与目标物料不可换算时给出 `unit_incompatible` 告警但仍保留原始行，缺料分析会将其列为待处理。BOM 导入会记录 job 类型 `bom`，提交后的行引用写入提交结果与审计。
+- BOM 导入仅写入草稿版本（项目未归档），`bom_strategy` 默认 `append`：`append` 追加；`update` 按已存在明细的位号、内部编号或制造商+MPN 唯一定位并更新；`replace` 明确删除目标版本当前全部明细后重建。必需映射 `quantity`，并且至少映射 `internal_code/mpn/name/designators/supplier_sku` 中一个。支持 `template_id` 选择内置（Altium/KiCad/PartStow/通用）或自定义模板，也支持中英文列名自动映射。
+- BOM 导入字段除既有字段外支持 `raw_description`、`supplier`、`supplier_sku`、`note`、`source`、`line_no`、`enabled`；`dnp`/`fitted` 规则不变。位号支持范围；非法/重复位号、非法数量、非法 `line_no`/`enabled` 使该行不可提交。
+- BOM 匹配优先级为内部编号精确匹配 → 制造商+MPN 精确匹配 → 已确认供应商渠道的供应商 SKU（供应商+SKU；无供应商时仅唯一 SKU）；封装与候选物料不一致、型号/供应商 SKU 歧义、缺少制造商时不会自动绑定，分别产生 `package_mismatch`、`ambiguous_manufacturer_mpn`、`ambiguous_supplier_sku`、`manufacturer_required` 等告警并保留候选。候选不自动确认。
+- 更新策略会保留未映射列对应字段，并在行数据中返回 `existing_item_id/changed_fields/changed`；同一现有明细被多行匹配或匹配歧义报 `ambiguous_existing_match`/`duplicate_import_match`。预览/提交均进行位号唯一性检查；提交前若目标草稿版本修订号已变化，返回 409 `bom_version_conflict`。BOM 追加策略重复提交相同文件哈希到相同版本会被拒绝；`update`/`replace` 在预览中提示重复文件影响但不重复新增明细。
+- BOM 导入会记录 job 类型 `bom` 及策略/模板/工作表/编码；提交结果与审计保留行引用、删除行数和新版本修订。
 - 导入在进程内同步执行；无 Redis/消息队列。文件保存在数据目录的 `imports/temporary/`。
 
 ### 导出
@@ -175,7 +186,12 @@ OIDC 错误码包括 `oidc_state_invalid`、`oidc_state_expired`、`oidc_nonce_i
 | `GET /exports/stock` | 结存导出；过滤参数与 `/stock` 一致 |
 | `GET /exports/movements` | 流水导出；过滤参数与 `/movements` 一致（`type` 为筛选别名） |
 | `GET /exports/bom` | BOM 版本导出；必须提供 `bom_version_id`；保留版本、原始位号、原始字段、命中物料、数量/单位/精度和参数快照 JSON |
-| `GET /exports/shortage` | 缺料结果导出；必须提供 `bom_version_id` 与 `planned_quantity`；包含 part 行与 pending 行、两口径缺料、库存位置口径和其它计算信息 |
+| `GET /exports/bom-hierarchy` | 层级 BOM 导出；必须提供 `bom_version_id`；输出全部层级、固定子版本、父子路径、每层数量、DNP/停用/子 BOM 与原始字段 |
+| `GET /exports/bom-exploded` | 有效叶子展开导出；必须提供 `bom_version_id` 与 `planned_quantity`；输出每个有效叶子来源路径、累计需求/部分需求、待处理行、库存/缺口；不包含 DNP/停用排除行 |
+| `GET /exports/bom-aggregate` | 聚合物料导出；必须提供 `bom_version_id` 与 `planned_quantity`；按物料聚合总需求与库存/在途/缺口，并包含待处理行（不视为零），不包含 DNP/停用排除行 |
+| `GET /exports/bom-diff` | 版本差异导出；必须提供 `bom_version_id`、`other_version_id` 与 `planned_quantity`；输出行级新增/删除/变更、需求影响、父级引用与采购申请摘要 |
+| `GET /exports/shortage` | 缺料结果导出；必须提供 `bom_version_id` 与 `planned_quantity`；包含 part 行、pending 行与 excluded（DNP/停用）行、两口径缺料、来源/批次/齐套信息、多级标志与库存位置口径 |
+| `GET /exports/where-used` | Where-used 导出；必须提供 `part_id`，支持 `project_id/bom_id/state/bom_type/version_scope/reference_scope/include_subassemblies`；含根位置、叶行、当前/历史版本、DNP/停用、层级、每台根用量与路径 |
 | `GET /exports/purchase-requests` | 采购需求导出；支持 `q/state/source_type/project_id/bom_version_id/part_id` 过滤；含来源 JSON 与分配数量 |
 | `GET /exports/purchase-orders` | 采购订单行导出；支持 `q/state/supplier_id/part_id/ordered_from/ordered_to`；含状态、已收/取消/待收数量、来源分配 JSON、供应商渠道与订单时间 |
 | 通用查询参数 | `format=csv`（默认）或 `format=xlsx` |
@@ -209,16 +225,33 @@ BOM 接口：
 
 | 方法/路径 | 说明 |
 |---|---|
-| `GET /boms/{id}`、`PATCH /boms/{id}` | BOM 容器与版本摘要；修改编号/名称；项目归档时不可修改，修改容器不改变已发布版本行 |
-| `POST /boms/{id}/versions` | `{version, copy_from_version_id?}`；新建草稿版本，可从同 BOM 的已有版本复制行；版本号同 BOM 唯一 |
-| `GET /bom-versions/{id}` | 版本详情：项目/BOM 信息、状态、发布/归档人、全部行、每行候选物料与发布快照 |
-| `POST /bom-versions/{id}/items`、`PATCH/DELETE /bom-versions/{id}/items/{item_id}` | 仅草稿且项目活跃；字段含 `part_id/designators/quantity/quantity_scale/unit/raw_*/sort_order`；`part_id` 可为空；同版本位号不能重复；数量必须精确到其 scale 且 >0 |
-| `POST /bom-versions/{id}/release` | 发布草稿并冻结；写入匹配物料身份/参数快照；无行或位号重复返回 422/409 |
+| `GET /boms` | 全局 BOM 分页列表；支持 `q/project_id/bom_type/status/sort`；返回工程属性、当前版本与依赖计数 |
+| `GET /boms/{id}`、`PATCH /boms/{id}` | BOM 工程属性、状态与版本摘要；可修改类型/描述/设计/PCB 版本/链接/维护人；项目或 BOM 归档时拒绝写操作 |
+| `POST /boms/{id}/archive`、`POST /boms/{id}/unarchive` | BOM 归档/恢复；归档不改变已发布版本内容，但阻止新建版本/编辑/发布 |
+| `POST /boms/{id}/copy` | 复制到启用项目，生成独立 BOM 与草稿版本；`{project_id,code,name,version,source_version_id?,note?,description?,bom_type?,...}`；保留快照/稳定身份 |
+| `POST /boms/{id}/versions` | `{version,copy_from_version_id?,note?,previous_version_id?,design_revision?,doc_url?}`；创建草稿，可复制同 BOM 已有版本明细（保留快照/稳定身份）；版本号同 BOM 唯一 |
+| `GET /bom-versions/options` | 已发布/已归档子版本选项；支持 `q`、`limit`（1–100）、`exclude_version_id`；返回项目/BOM/版本/状态 |
+| `GET /bom-versions/{id}` | 版本详情：前序版本/设计版本/文档/修订号、状态、说明、发布/归档人、全部行（DNP/启用/来源/原始字段、稳定身份、位号展开列表、子版本引用与快照）、候选与发布快照 |
+| `PATCH /bom-versions/{id}` | 仅草稿可改版本号/说明/设计版本/文档；支持 `expected_revision`；发布/归档版本返回 409 `bom_version_locked` |
+| `GET /bom-versions/{id}/validation` | 发布前校验：项目/BOM 状态、空版本、位号、物料/子 BOM 互斥与子版本约束；返回 errors/warnings 与 checked_at |
+| `GET /bom-versions/{id}/tree?planned_quantity=N` | 多级 BOM 树：固定子版本、每根乘数/用量、单位问题、深度/节点限制与问题清单 |
+| `GET /bom-versions/{id}/subassembly-upgrades` | 子 BOM 行升级候选（较新的已发布版本）与差异摘要；不自动修改父 BOM |
+| `POST /bom-versions/{id}/items`、`PATCH/DELETE /bom-versions/{id}/items/{item_id}` | 仅草稿且项目/BOM 活跃；字段含 `part_id/child_bom_version_id/designators/quantity/quantity_scale/unit/raw_*`（含描述/供应商/料号）、`note/source/line_no/sort_order/dnp/enabled/expected_revision`；数量精确到 scale 且 >0 |
+| `POST /bom-versions/{id}/items/batch` | 单事务批量编辑 `{creates?,updates?,deletes?,expected_revision?}`；按最终状态校验位号唯一/数量/互斥/子版本/并发；返回计数与版本详情 |
+| `POST /bom-versions/{id}/release` | 发布草稿并冻结；先校验，再写入匹配物料身份/参数与子版本快照；失败不产生部分锁定 |
 | `POST /bom-versions/{id}/archive` | 归档草稿或已发布版本；已归档版本只读，重复归档 409 |
-| `GET /bom-versions/{id}/shortage?planned_quantity=N` | 缺料分析；`N>=1`；返回两口径、库存位置、贡献行与 pending 行；不预留库存 |
-| `POST /bom-versions/{id}/purchase-requests` | 由缺料生成采购需求；需要 `purchase.write`；body `{planned_quantity,basis,items?:[{part_id,quantity}],notes?}`；按来源/版本/计划/part 去重，冲突 409 |
+| `GET /bom-versions/{id}/diff?other_version_id=&planned_quantity=` | 版本差异（允许跨 BOM）；返回 base/other BOM 信息、added/removed/changed/unchanged、变更字段、需求与缺料影响、父级引用/采购申请；`planned_quantity` 默认 1 |
+| `GET /bom-versions/{id}/shortage?planned_quantity=N` | 缺料分析；多根展开入口为备料分析；返回两口径、库存位置/批次、来源路径/根乘数、pending 与 excluded（DNP/停用）、齐套标记；不预留库存 |
+| `POST /bom-versions/{id}/purchase-requests` | 单根缺料生成采购需求；`purchase.write`；body `{planned_quantity,basis,items?,notes?}`；按来源/版本/计划/part 去重 |
+| `GET /boms/{id}/where-used` | 子 BOM 父级引用；支持 `version_id/project_id/state/bom_type/include_indirect/outdated_only`；含最新/引用版本、旧版标记与路径 |
 
-匹配/数量规则：`internal_code` 精确匹配优先，其次制造商（规范化名称）+MPN 精确匹配；其余通过 `candidates` 人工确认。未匹配、单位不在现有 `UNIT_FAMILIES`、换算结果无法按目标物料 `quantity_scale` 精确表示或需求量溢出的行进入 `pending`，原因码包括 `unmatched_part`、`unit_incompatible`、`quantity_precision`、`quantity_overflow`。缺料需求 = 每台聚合数量 × 计划数量；实时/预计分别为 `max(0, 需求-可用)` 与 `max(0, 需求-可用-在途)`。
+Where-used 接口：
+
+| 方法/路径 | 说明 |
+|---|---|
+| `GET /parts/{part_id}/where-used` | 分页返回物料直接/间接引用；支持 `project_id/bom_id/state/bom_type/version_scope/reference_scope/include_subassemblies`；返回根位置、叶行位号/数量/单位、有效 DNP/启用、当前版本标记、direct/level/per_root_quantity/quantity_issue 与完整路径 |
+
+匹配/数量规则：`internal_code` 精确匹配优先，其次制造商（规范化名称）+MPN 精确匹配；其余通过 `candidates` 人工确认。未匹配、单位不在现有 `UNIT_FAMILIES`、换算结果无法按目标物料 `quantity_scale` 精确表示或需求量溢出的行进入 `pending`，原因码包括 `unmatched_part`、`unit_incompatible`、`quantity_precision`、`quantity_overflow`；多级缺料另有 `child_bom_version_not_locked`、`child_bom_version_missing`、`subassembly_cycle`、`subassembly_depth_exceeded`、`child_bom_unit_invalid`、`bom_item_part_and_child_conflict`，并附路径。DNP 行不进入需求/采购转换，列入 `excluded`。缺料需求 = 每台聚合数量 × 计划数量；实时/预计分别为 `max(0, 需求-可用)` 与 `max(0, 需求-可用-在途)`。子 BOM 行仅接受已发布/已归档版本，父版本发布时写入子版本快照；位号范围展开上限 500。
 
 ## 11. 采购需求、订单与收货
 
@@ -263,16 +296,16 @@ Token 管理接口需要 Cookie 会话（令牌本身不能调用 `/api-tokens`�
 | `materials:write` | 创建/修改物料、分类、参数模板、制造商/供应商、外部候选应用/建档 | `material.edit` |
 | `inventory:read` | 读取库位、批次、结存、流水、仪表盘 | 无 |
 | `inventory:write` | 入库、出库、移库、盘点、冲销、库位/批次维护、仪表盘 | `inventory.write` |
-| `projects:read` | 读取项目、BOM、缺料分析 | 无 |
+| `projects:read` | 读取项目、BOM、版本/树/差异、校验、子 BOM/物料使用、单根/多根备料分析 | 无 |
 | `projects:write` | 项目/BOM/版本/行维护与发布 | `bom.write` |
 | `purchase:read` | 读取采购需求、订单、收货与在途 | 无 |
 | `purchase:write` | 采购需求、订单、确认/取消/关闭/调整、收货 | `purchase.write` |
 | `attachments:read` | 附件列表、下载、预览 | 无 |
 | `attachments:write` | 上传附件、创建外链、删除关联 | `material.edit` |
-| `data:import` | 预览/提交导入任务 | 按导入类型由服务端校验 `material.edit`/`inventory.write`/`bom.write` |
-| `data:export` | 导出物料、库存、流水、BOM、缺料、采购（另需被导出资源的读取 Scope） | 无 |
+| `data:import` | 预览/提交导入任务、读取 BOM 导入模板（保存/删除模板还需 `projects:write` 与 `bom.write`） | 按导入类型由服务端校验 `material.edit`/`inventory.write`/`bom.write` |
+| `data:export` | 导出物料、库存、流水、BOM/多级 BOM/Where-used、缺料、采购（另需被导出资源的读取 Scope） | 无 |
 
-实际访问同时满足：Token 有效、未撤销、未过期、所属用户为 active、用户当前 RBAC 允许、Token Scope 允许。导出接口需要 `data:export` **加上**对应资源的读取 Scope（`exports/parts` → `materials:read`，`exports/stock`/`movements` → `inventory:read`，`exports/bom`/`shortage` → `projects:read`，`exports/purchase-*` → `purchase:read`）；仪表盘聚合四个领域，需要同时具备四个读取 Scope。用户降权、禁用或角色变化在下一次请求立即生效。`system.admin` 不可授予任何 Token。每用户最多 100 个未撤销 Token。Token 的 `last_used_at` 最多每 60 秒更新一次。
+实际访问同时满足：Token 有效、未撤销、未过期、所属用户为 active、用户当前 RBAC 允许、Token Scope 允许。导出接口需要 `data:export` **加上**对应资源的读取 Scope（`exports/parts` → `materials:read`，`exports/stock`/`movements` → `inventory:read`，`exports/bom`/`bom-hierarchy`/`bom-exploded`/`bom-aggregate`/`bom-diff`/`shortage` → `projects:read`，`exports/where-used` → `materials:read`，`exports/purchase-*` → `purchase:read`）；仪表盘聚合四个领域，需要同时具备四个读取 Scope。用户降权、禁用或角色变化在下一次请求立即生效。`system.admin` 不可授予任何 Token。每用户最多 100 个未撤销 Token。Token 的 `last_used_at` 最多每 60 秒更新一次。
 
 ## 13. 外部物料 Provider（API-01～04）
 
@@ -417,8 +450,91 @@ AI 端点默认要求登录（Cookie 会话或具备相应 Scope 的 API Token�
 
 - MCP 服务端点为 `/mcp`（也接受 `/mcp/`），Streamable HTTP、无状态 JSON 响应；默认关闭。管理端点在 `/api/v1/mcp/status` 与 `/api/v1/mcp/settings`（Admin 会话，Token 禁止）。
 - 认证：`Authorization: Bearer <PartStow API Token>`；每次 HTTP 请求与 Tool/Resource 调用重新校验 Token、用户状态、RBAC 与 Scope。Tool/Resource 所需 Scope 分别为：materials:read（物料/参数/比较/替代/低库存/物料使用）、attachments:read（Datasheet 链接）、inventory:read（库存/库位）、projects:read（项目/BOM/缺料）、purchase:read（采购/在途）；具体见 `/api/v1/mcp/status` 与系统管理 MCP 页。当前实现**不是**完整标准 OAuth Resource Server，只兼容可设置自定义 Bearer 的 MCP 客户端；OAuth discovery 客户端需网关或后续实现。
-- 只读 Tools：search_parts、get_part、get_part_parameters、compare_parts、get_alternative_parts、get_datasheet_links、get_stock、get_stock_locations、get_low_stock_parts、list_projects、get_project、list_boms、get_bom、analyze_shortage、list_purchase_orders、get_incoming_stock、get_part_usage。无写入工具、无 SQL、无文件/命令工具。
-- Resources 模板：`partstow://parts/{id}`、`partstow://parts/{id}/parameters`、`partstow://parts/{id}/stock`、`partstow://projects/{id}`、`partstow://boms/{id}/versions/{version}`；与 Tools 共用权限/审计包装。
+- 只读 Tools（22 个）：search_parts、get_part、get_part_parameters、compare_parts、get_alternative_parts、get_datasheet_links、get_stock、get_stock_locations、get_low_stock_parts、list_projects、get_project、list_boms、get_bom、compare_bom_versions、get_bom_tree、explode_bom、get_bom_usage、analyze_shortage、analyze_bom_plan、list_purchase_orders、get_incoming_stock、get_part_usage。`get_part_usage` 支持 `include_subassemblies` 并同时返回 `project_references` 与 `where_used`；`compare_bom_versions` 支持跨 BOM 与计划数量影响；`get_bom_tree`/`explode_bom`/`get_bom_usage`/`analyze_bom_plan` 提供树、有效叶子、子 BOM 父级与多根计划只读视图。无写入工具、无 SQL、无文件/命令工具。
+- Resources 模板（8 个）：`partstow://parts/{id}`、`partstow://parts/{id}/parameters`、`partstow://parts/{id}/stock`、`partstow://projects/{id}`、`partstow://boms/{id}/versions/{version}`、`partstow://boms/{bom_id}/versions/{base}/diff/{other}`、`partstow://boms/{bom_id}/versions/{version}/tree`、`partstow://boms/{bom_id}/usage`；与 Tools 共用权限/审计包装。
 - Prompts：compare_power_devices、analyze_project_shortage、find_alternative_stock、review_bom、procurement_progress_summary；不读取业务数据或凭据。
 - 限制：每 Token 每分钟 `PARTSTOW_MCP_RATE_LIMIT_PER_MINUTE` 请求、最大并发 `PARTSTOW_MCP_MAX_CONCURRENCY`、请求体 `PARTSTOW_MCP_MAX_REQUEST_BODY_BYTES`、工具分页上限 50；支持 HTTP Host/DNS rebinding 校验、审计记录工具/身份/时间/结果/request_id，不记录凭据或完整敏感数据。
 - 真实 Authelia 与商业/目标 MCP 客户端兼容性未验证；已验证官方 MCP Python SDK 客户端通过真实 HTTP 完成初始化、工具列表/调用、Resource 读取和 Prompt 获取。
+
+## 19. BOM Engineering（v1.2.0）
+
+### 19.1 新字段与兼容性
+
+- BOM 工程属性：`BomView` 新增 `description/bom_type/design_revision/pcb_revision/git_url/eda_url/doc_url/maintainer_id/maintainer_username/created_by/created_by_username/status/current_version_id/current_version/version_count/subassembly_count/parent_reference_count`；`BomCreate/BomUpdate/BomCopyRequest` 支持对应字段。
+- BOM 版本：`BomVersionSummary`/`BomVersionDetail` 新增 `previous_version_id/previous_version/design_revision/doc_url/revision`；`BomVersionCreate` 支持前序版本/设计版本/文档；`PUT/PATCH` 支持 `expected_revision`。
+- BOM 明细：`BomItemView` 新增 `raw_description/raw_supplier/raw_supplier_sku/note/source/line_no/enabled/origin_item_id/warnings`；`BomItemCreate/Update` 支持对应字段与 `expected_revision`。`BomItemBatchRequest` 支持 `expected_revision`。
+- `BomView` 的 `subassembly_count` 是当前版本子 BOM 行数，`parent_reference_count` 是所有版本被子 BOM 引用的直接父行数；只是列表摘要，不替代 Where-used 详情。
+- `ShortageView` 新增 `ready_now/ready_projected`；`ShortagePartView` 新增 `stock_lots`；`ShortageSourceView` 新增 `root_multiplier`；`ShortagePathStep` 新增 `enabled`。
+- `WhereUsedView` 新增 `bom_type/is_current_version/enabled`；导入预览/提交结果新增模板、工作表、匹配统计、增量差异、删除行数字段；详情见第 8 节。
+- 既有字段保留；客户端可忽略追加字段。版本差异由同 BOM 扩展为允许跨 BOM，使用 `base_bom_*`/`other_bom_*` 明确两侧；同 BOM 结果不变。
+
+### 19.2 BOM 工程属性、复制与归档
+
+| 方法/路径 | 说明 |
+|---|---|
+| `GET /boms` | 全局 BOM 分页列表；支持 `q/project_id/bom_type/status/sort`；搜索 BOM 编号/名称/描述/项目编号/项目名称；返回工程属性、当前版本、依赖计数与版本摘要 |
+| `GET /boms/{id}`、`PATCH /boms/{id}` | 读取/修改 BOM 工程属性；修改容器不改变已发布版本内容；项目归档或 BOM 归档时服务层拒绝相关写操作 |
+| `POST /boms/{id}/archive`、`POST /boms/{id}/unarchive` | 归档/恢复 BOM；归档后 409 `bom_archived` 阻止新建版本/编辑/发布，仍可读、分析、升级评估与导出 |
+| `POST /boms/{id}/copy` | `{project_id, code, name, version, source_version_id?, note?, description?, bom_type?, ...}`；目标项目必须 active；创建独立 BOM 与草稿版本，复制明细时保留已发布快照与 `origin_item_id`，不修改源 BOM |
+| `GET /boms/{id}/where-used` | 子 BOM 父级引用分页；支持 `version_id/project_id/state/bom_type/include_indirect/outdated_only`；返回根位置/路径、引用版本/最新版本/outdated、直接/间接、DNP/停用与父级版本 |
+| `POST /boms/{id}/versions` | `{version, copy_from_version_id?, note?, previous_version_id?, design_revision?, doc_url?}`；新建草稿版本，复制保留快照/稳定身份；未指定 `previous_version_id` 时取复制来源或最新版本；版本号同 BOM 唯一 |
+| `PATCH /bom-versions/{id}` | 草稿可修改版本号、说明、设计版本、文档；成功后修订号递增并截断旧快照；发布/归档版本 409 `bom_version_locked` |
+| `POST /bom-versions/{id}/release`、`POST /bom-versions/{id}/archive` | 发布前执行校验；发布/归档锁定，写入匹配物料与子版本快照；释放/归档事件进入 Outbox |
+| `GET /bom-versions/{id}/validation` | 发布前校验结果 `{ok, errors[], warnings[]}`；错误包括项目/BOM 归档、空版本、位号重复、物料/子 BOM 互斥、子版本未锁定/缺失/循环/单位；警告含未匹配、单位不兼容、数量精度、位号数量不一致 |
+| `GET /bom-versions/{id}/tree?planned_quantity=N` | 多级 BOM 树；固定子版本、每根乘数/每根用量、单位问题、DNP/停用状态，`node_count/max_depth/truncated/issues`；不会把循环/坏依赖静默当作正常 |
+| `GET /bom-versions/{id}/subassembly-upgrades` | 子 BOM 行当前固定版本与较新的已发布版本候选、差异摘要；应用升级使用明细 PATCH（仅草稿） |
+| `GET /bom-versions/{id}/diff?other_version_id=&planned_quantity=N` | 版本差异（可跨 BOM）；`summary/changes` 以及 `impact`（需求/缺口/新短缺、父级引用、采购申请、pending/excluded 数）；复制/缺失/歧义按确定性规则匹配 |
+| `GET /bom-versions/{id}/shortage?planned_quantity=N` | 单根缺料分析；多级展开、固定精度、DNP/停用排除、库存批次、待处理原因/路径、根乘数、齐套标记 |
+| `POST /bom-versions/{id}/purchase-requests` | 单根缺料转采购；`purchase.write`；body `{planned_quantity,basis,items?,notes?}`；去重键沿用版本/计划/物料 |
+| `POST /shortage-plans/analyze` | 备料计划只读分析；body `{roots:[{bom_version_id,planned_quantity}],confirm_overlap?}`；返回根计划、聚合需求、来源、批次/库位、齐套、重叠告警、待处理/排除；相同/祖孙根计划无确认返回 409 `bom_plan_overlap` |
+| `POST /purchase-requests/from-shortage-plan` | 多根计划转采购；`purchase.write`；body 在上述基础上加 `{basis,items?,notes?}`；每物料生成一条并按计划签名去重，来源记录全部根/路径/根乘数；重复计划 409 `purchase_request_exists` |
+| 既有子版本选项/导入/导出端点 | 子版本选项为 `GET /bom-versions/options`；BOM 导入仍只写草稿版本 |
+
+### 19.3 位号、DNP、启用与数量规则
+
+- 位号输入以逗号/空白/分号分隔；`R1-R3`、`R1..R3`、`R1~R3` 展开；范围两端前缀一致、结束不小于开始、单行最多 500；错误码 `invalid_designator_range`、`designators_too_many`、`duplicate_bom_designator`。位号唯一性限定在 BOM 版本内，不同 BOM/项目可有相同位号。
+- `dnp` 与 `enabled` 默认 true/false 语义：DNP 不贴片，停用不参与需求；两者都保留在 BOM/差异/导出中，缺料计算跳过并分别列入 `excluded` 的 `dnp`/`disabled` 原因。批量/导入/编辑都执行最终状态位号唯一性校验。
+- 数量使用固定精度十进制与明确单位；缺料换算到物料基准单位，无法精确表示进入 pending（`unit_incompatible`/`quantity_precision`/`quantity_overflow`），不按零处理。子 BOM 行只接受计数单位。
+- 导入字段 `line_no` 为非负整数、`enabled` 接受常见启用/停用布尔文本；非法值使该行不可提交。
+
+### 19.4 子 BOM、版本与差异
+
+- 子 BOM 行固定引用 `child_bom_version_id`，与 `part_id` 互斥；仅 `released`/`archived` 可引用（否则 `child_bom_version_not_locked`/`child_bom_version_not_found`），禁止自引用/循环（`child_bom_cycle`）并限制深度 32；子 BOM 行单位须为 `pcs/set/pair/assembly/assy/ea/unit`。
+- 父版本发布时重新校验子版本并写 `child_snapshot`；复制父版本时保留快照；子版本发布/归档后内容不可修改。子 BOM Where-used 会向上提供父级路径；升级候选只显示较新的已发布版本。
+- 版本差异 `BomVersionDiffView` 包含 `base_bom_*`/`other_bom_*`、`planned_quantity`、`summary`、`changes`、`impact`（`parts`、`new_shortage_part_ids`、`parent_references`、`purchase_requests`、pending/excluded 数）；`change_type` 为 added/removed/changed。
+
+### 19.5 多级缺料与采购来源
+
+- 递归展开固定子版本；每级乘数随 `root_multiplier` 返回；叶行先精确换算到物料基础单位/固定精度，再汇总；最终需求超出固定精度或节点/时间限制进入 pending 并带路径，且 `ready_*` 不成立。
+- `sources` 每条路径从根到叶，步骤含项目/BOM/版本/状态/行/位号/数量/单位/启用/DNP/子版本引用；`per_unit_quantity` 为每台根用量，`root_multiplier` 为路径乘数。库存/在途/库存批次/可用量按叶物料全局聚合一次。
+- 单根转化 `source_ref.bom_items` 保留既有字段；多根计划转化额外返回 `roots[]`（项目/BOM/版本/计划数量）与每条来源行的根乘数；供应商/项目/版本字段在单根时保留，多根时按适用范围置空。合并/已分配口径与 v1.1.0 相同。
+- 多根计划重叠（同一版本或祖孙包含）先返回 409 与 `details.overlap_warnings`，用户确认 `confirm_overlap=true` 后才合并；合并采用计划签名哈希防止相同计划重复生成采购申请。
+
+### 19.6 导出
+
+- 原始 BOM：工程属性/版本/明细/DNP/启用/原始字段/快照。
+- 层级 BOM：`bom-hierarchy` 全层级/固定子版本/路径/每层数量。
+- 展开 BOM：`bom-exploded` 有效叶子行/来源路径/累计需求；要求 `planned_quantity`。
+- 聚合 BOM：`bom-aggregate` 按物料聚合需求/库存/在途/缺口；要求 `planned_quantity`。
+- 版本差异：`bom-diff` 行变化与需求/父级/采购影响；要求 `planned_quantity` 与 `other_version_id`。
+- 缺料/Where-used/采购来源：沿用 `shortage`/`where-used`/`purchase-requests` 并增加新字段；DNP/停用默认不进入实际用料和采购导出；所有字符串做公式注入前缀保护。
+
+### 19.7 AI
+
+- `POST /ai/search` 继续支持 `parts|projects|shortage|purchase_orders|part_usage|bom_diff`；`bom_diff` 校验项目、BOM、两个版本并调用差异服务。
+- `POST /ai/bom-diff-summary`：`{base_version_id,other_version_id,planned_quantity?,confirm_send}`；返回版本差异摘要（`summary/key_changes/risks/caveats/missing_information`）。
+- `POST /ai/bom-shortage-summary`：`{bom_version_id,planned_quantity?,confirm_send}`；返回缺料摘要。
+- `POST /ai/import-summary`：`{import_job_id,confirm_send}`；返回导入错误/告警摘要。
+- `POST /ai/bom-item-candidates`：`{bom_item_id,category_id?,instructions?,confirm_send}`；以 BOM 行原始标识创建现有 AI 物料候选任务；只读建议，不自动建档/修改 BOM。
+- 所有 AI 摘要请求必须确认发送，复用现有 Provider/任务模型/凭据/审计；输出通过 Schema 校验；不做自动写入。BOM 未匹配行在前端也可带入原始数据进入既有物料智能建档候选流程。
+
+### 19.8 MCP 与 Webhook
+
+- MCP 只读工具新增 `compare_bom_versions`、`get_bom_tree`、`explode_bom`、`get_bom_usage`、`analyze_bom_plan`（共 22 个）；`get_bom_diff` 已改名并移除，调用方应使用 `compare_bom_versions`。`get_bom_usage` 查询子 BOM 父级引用；`analyze_bom_plan` 支持 1–20 个根计划与 `confirm_overlap`。
+- MCP 新增 Resource 模板：`partstow://boms/{bom_id}/versions/{version}/tree`、`partstow://boms/{bom_id}/usage`（共 8 个 Resource 模板）；工具/资源均重新校验 Token/角色/Scope 并审计。
+- Webhook 事件：
+  - `bom.version.created`：新版本创建成功（含复制来源与说明）；
+  - `bom.version.archived`：版本归档成功；
+  - `bom.items.changed`：明细批量编辑成功（`created/updated/deleted` 计数）；
+  - 既有 `bom.published` 载荷新增 `child_bom_version_ids`。
+  事件经事务型 Outbox、订阅过滤、签名/重试/SSRF 规则不变；载荷不包含密钥/凭据。

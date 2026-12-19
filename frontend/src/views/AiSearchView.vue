@@ -22,6 +22,7 @@ const targetLabels: Record<string, string> = {
   shortage: 'BOM 缺料',
   purchase_orders: '采购订单',
   part_usage: '物料使用位置',
+  bom_diff: 'BOM 版本差异',
 }
 
 const targetLabel = computed(() =>
@@ -47,6 +48,22 @@ function linkFor(item: Record<string, unknown>): { name: string; id: string } | 
   if (result.value.target === 'projects') return { name: 'project-detail', id: String(item.id) }
   if (result.value.target === 'purchase_orders') return { name: 'purchase-order-detail', id: String(item.id) }
   return null
+}
+
+function sideRecord(item: Record<string, unknown>, key: string): Record<string, unknown> {
+  const value = item[key]
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {}
+}
+
+function diffDesignators(item: Record<string, unknown>): string {
+  return `${text(sideRecord(item, 'base'), 'designators')} → ${text(sideRecord(item, 'other'), 'designators')}`
+}
+
+function diffFields(item: Record<string, unknown>): string {
+  const fields = item.changed_fields
+  return Array.isArray(fields) && fields.length ? fields.map(String).join(', ') : '—'
 }
 
 onMounted(async () => {
@@ -152,6 +169,9 @@ async function search(): Promise<void> {
             <thead v-else-if="result.target === 'purchase_orders'">
               <tr><th>订单</th><th>供应商</th><th>状态</th><th>下单时间</th></tr>
             </thead>
+            <thead v-else-if="result.target === 'bom_diff'">
+              <tr><th>变化</th><th>位号（基准 → 目标）</th><th>物料</th><th>变更字段</th></tr>
+            </thead>
             <thead v-else>
               <tr><th>项目</th><th>BOM</th><th>版本</th><th>位号</th><th>数量</th></tr>
             </thead>
@@ -205,6 +225,16 @@ async function search(): Promise<void> {
                   <td>{{ text(item, 'supplier_name') }}</td>
                   <td>{{ text(item, 'state') }}</td>
                   <td>{{ text(item, 'ordered_at') }}</td>
+                </tr>
+                <tr v-else-if="result.target === 'bom_diff'">
+                  <td>{{ text(item, 'change_type') }}</td>
+                  <td class="ps-mono">{{ diffDesignators(item) }}</td>
+                  <td>
+                    {{ text(sideRecord(item, 'other'), 'part_id') !== '—'
+                      ? text(sideRecord(item, 'other'), 'part_id')
+                      : text(sideRecord(item, 'base'), 'part_id') }}
+                  </td>
+                  <td>{{ diffFields(item) }}</td>
                 </tr>
                 <tr v-else>
                   <td>

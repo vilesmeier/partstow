@@ -18,8 +18,16 @@ const props = withDefaults(
     partId?: string | null
     categoryId?: string | null
     initialMpn?: string
+    initialSupplierSku?: string
+    initialDescription?: string
   }>(),
-  { partId: null, categoryId: null, initialMpn: '' },
+  {
+    partId: null,
+    categoryId: null,
+    initialMpn: '',
+    initialSupplierSku: '',
+    initialDescription: '',
+  },
 )
 
 const emit = defineEmits<{
@@ -36,8 +44,8 @@ const emit = defineEmits<{
 
 const form = reactive({
   mpn: props.initialMpn,
-  supplier_sku: '',
-  description: '',
+  supplier_sku: props.initialSupplierSku,
+  description: props.initialDescription,
   datasheet_attachment_id: null as string | null,
   instructions: '',
   confirmSend: false,

@@ -8,20 +8,24 @@ import {
   NModal,
   NPagination,
   NSelect,
+  useDialog,
   useMessage,
 } from 'naive-ui'
 import { RouterLink, useRoute } from 'vue-router'
 
 import { bomVersionsApi, categoriesApi, importsApi, projectsApi } from '@/api/endpoints'
 import type {
+  BomImportStrategy,
   BomView,
   ImportCommitResponse,
+  ImportEncoding,
   ImportJobView,
   ImportMode,
   ImportMatchField,
   ImportOptions,
   ImportPreviewResponse,
   ImportRowView,
+  ImportTemplateView,
   ImportType,
   ProjectDetail,
   ProjectView,
@@ -90,6 +94,15 @@ const BOM_TARGET_FIELDS = [
   'designators',
   'quantity',
   'unit',
+  'dnp',
+  'fitted',
+  'raw_description',
+  'supplier',
+  'supplier_sku',
+  'note',
+  'source',
+  'line_no',
+  'enabled',
 ]
 
 const FIELD_LABELS: Record<string, string> = {
@@ -117,6 +130,13 @@ const FIELD_LABELS: Record<string, string> = {
   reason: '原因',
   designators: '位号',
   unit: '计量单位',
+  dnp: 'DNP（不贴片）',
+  fitted: '贴片标记（Fitted，反向推导 DNP）',
+  raw_description: '原始描述',
+  supplier: '供应商',
+  supplier_sku: '供应商料号',
+  line_no: '源行号',
+  enabled: '启用',
 }
 
 const ROW_PAGE_SIZE = 50
@@ -124,6 +144,7 @@ const ROW_PAGE_SIZE = 50
 const auth = useAuthStore()
 const meta = useMetaStore()
 const message = useMessage()
+const dialog = useDialog()
 const route = useRoute()
 
 const canImportParts = computed(() => auth.hasPermission('material.edit'))
@@ -150,6 +171,31 @@ const importType = ref<ImportType>(
 const importMode = ref<ImportMode>('create')
 const matchField = ref<ImportMatchField>('internal_code')
 const updateFields = ref<string[]>([])
+const bomStrategy = ref<BomImportStrategy>('append')
+const templateId = ref<string | null>(null)
+const templates = ref<ImportTemplateView[]>([])
+const templatesLoading = ref(false)
+const templatesError = ref<unknown>(null)
+const sheetName = ref<string | null>(null)
+const encoding = ref<ImportEncoding>('utf-8-sig')
+const optionsDirty = ref(false)
+
+const templateSaveOpen = ref(false)
+const templateSaveName = ref('')
+const templateSaveDescription = ref('')
+const templateSaveError = ref<unknown>(null)
+const savingTemplate = ref(false)
+
+const bomStrategyOptions = [
+  { label: '追加（append）', value: 'append' },
+  { label: '更新匹配行（update）', value: 'update' },
+  { label: '替换草稿明细（replace）', value: 'replace' },
+]
+const encodingOptions = [
+  { label: 'UTF-8 BOM（utf-8-sig）', value: 'utf-8-sig' },
+  { label: 'UTF-8（utf-8）', value: 'utf-8' },
+  { label: 'GB18030（gb18030）', value: 'gb18030' },
+]
 
 const file = ref<File | null>(null)
 const fileInputKey = ref(0)
@@ -268,6 +314,25 @@ const dynamicParameterTargets = computed(() => {
   return [...targets]
 })
 
+const templateOptions = computed(() =>
+  templates.value.map((template) => ({
+    label: `${template.name}${template.builtin ? '（内置）' : '（自定义）'}`,
+    value: template.id,
+  })),
+)
+
+const selectedTemplate = computed(
+  () => templates.value.find((template) => template.id === templateId.value) ?? null,
+)
+
+const isSpreadsheetFile = computed(
+  () => file.value?.name.toLowerCase().endsWith('.xlsx') ?? false,
+)
+
+const sheetOptions = computed(() =>
+  (preview.value?.available_sheets ?? []).map((sheet) => ({ label: sheet, value: sheet })),
+)
+
 const mappingTargetOptions = computed(() =>
   [
     ...targetFields.value.map((field) => ({ label: fieldLabel(field), value: field })),
@@ -335,7 +400,13 @@ function buildOptions(useMapping: boolean): ImportOptions {
     update_fields:
       importType.value === 'parts' && importMode.value === 'update' ? [...updateFields.value] : [],
   }
-  if (importType.value === 'bom') options.bom_version_id = bomVersionId.value
+  if (importType.value === 'bom') {
+    options.bom_version_id = bomVersionId.value
+    options.bom_strategy = bomStrategy.value
+    options.template_id = templateId.value
+    options.sheet_name = sheetName.value
+    options.encoding = encoding.value
+  }
   return options
 }
 
@@ -358,6 +429,86 @@ function onFileChange(event: Event): void {
   invalidatePreview()
 }
 
+function markOptionsDirty(): void {
+  if (preview.value) optionsDirty.value = true
+}
+
+async function loadTemplates(): Promise<void> {
+  if (importType.value !== 'bom') {
+    templates.value = []
+    templateId.value = null
+    return
+  }
+  templatesLoading.value = true
+  templatesError.value = null
+  try {
+    templates.value = await importsApi.templates('bom')
+  } catch (err) {
+    templatesError.value = err
+    templates.value = []
+  } finally {
+    templatesLoading.value = false
+  }
+}
+
+function openTemplateSave(): void {
+  templateSaveName.value = ''
+  templateSaveDescription.value = ''
+  templateSaveError.value = null
+  templateSaveOpen.value = true
+}
+
+async function saveTemplate(): Promise<void> {
+  if (!templateSaveName.value.trim()) {
+    message.warning('请填写模板名称')
+    return
+  }
+  if (!mappingRows.value.some((row) => row.target)) {
+    message.warning('当前没有可保存的字段映射')
+    return
+  }
+  savingTemplate.value = true
+  templateSaveError.value = null
+  try {
+    const created = await importsApi.createTemplate({
+      name: templateSaveName.value.trim(),
+      description: templateSaveDescription.value.trim() || null,
+      field_mapping: mappingFromRows(),
+    })
+    message.success('字段映射模板已保存')
+    templateSaveOpen.value = false
+    await loadTemplates()
+    templateId.value = created.id
+    optionsDirty.value = true
+  } catch (err) {
+    templateSaveError.value = err
+  } finally {
+    savingTemplate.value = false
+  }
+}
+
+function deleteSelectedTemplate(): void {
+  const selected = selectedTemplate.value
+  if (!selected || selected.builtin) return
+  dialog.warning({
+    title: '删除导入模板',
+    content: `删除自定义导入模板“${selected.name}”？已经导入的数据与预览任务不受影响。`,
+    positiveText: '删除',
+    negativeText: '取消',
+    onPositiveClick: async () => {
+      try {
+        await importsApi.removeTemplate(selected.id)
+        message.success('模板已删除')
+        templateId.value = null
+        await loadTemplates()
+        optionsDirty.value = true
+      } catch (err) {
+        message.error('模板删除失败')
+      }
+    },
+  })
+}
+
 function applyPreview(response: ImportPreviewResponse): void {
   preview.value = response
   mappingRows.value = response.columns.map((column) => ({
@@ -369,6 +520,8 @@ function applyPreview(response: ImportPreviewResponse): void {
   rowPage.value = 1
   commitResult.value = null
   commitError.value = null
+  optionsDirty.value = false
+  if (response.selected_sheet) sheetName.value = response.selected_sheet
   if (
     response.import_type === 'bom' &&
     bomProjectId.value &&
@@ -709,8 +862,17 @@ watch(
   (type) => {
     file.value = null
     fileInputKey.value += 1
+    sheetName.value = null
+    if (type !== 'bom') {
+      templateId.value = null
+      templates.value = []
+      bomStrategy.value = 'append'
+    }
     if (type === 'bom' && !bomProjects.value.length && !bomProjectsLoading.value) {
       void loadBomProjects()
+    }
+    if (type === 'bom') {
+      void loadTemplates()
     }
   },
 )
@@ -734,6 +896,7 @@ onMounted(() => {
   void loadJobs(1)
   void initializeFromQuery()
   if (canImportParts.value) void loadParameterTargets()
+  if (importType.value === 'bom') void loadTemplates()
 })
 
 async function loadParameterTargets(): Promise<void> {
@@ -849,6 +1012,64 @@ async function loadParameterTargets(): Promise<void> {
               @update:value="onBomVersionChange"
             />
           </div>
+          <div class="ps-field" style="min-width: 240px">
+            <label class="ps-field-label">列映射模板</label>
+            <div class="ps-row">
+              <NSelect
+                v-model:value="templateId"
+                :options="templateOptions"
+                :loading="templatesLoading"
+                clearable
+                filterable
+                placeholder="自动识别列名"
+                style="flex: 1"
+                :disabled="Boolean(commitResult) || committing"
+                @update:value="markOptionsDirty"
+              />
+              <NButton
+                v-if="selectedTemplate && !selectedTemplate.builtin"
+                size="small"
+                secondary
+                type="warning"
+                :disabled="Boolean(commitResult) || committing"
+                @click="deleteSelectedTemplate"
+              >
+                删除模板
+              </NButton>
+            </div>
+            <span v-if="templatesError" class="ps-muted" style="color: var(--ps-danger)">
+              模板列表加载失败，仍可使用自动映射
+            </span>
+          </div>
+          <div class="ps-field">
+            <label class="ps-field-label">导入策略</label>
+            <NSelect
+              v-model:value="bomStrategy"
+              :options="bomStrategyOptions"
+              :disabled="Boolean(commitResult) || committing"
+              @update:value="markOptionsDirty"
+            />
+          </div>
+          <div class="ps-field">
+            <label class="ps-field-label">CSV 编码</label>
+            <NSelect
+              v-model:value="encoding"
+              :options="encodingOptions"
+              :disabled="Boolean(commitResult) || committing"
+              @update:value="markOptionsDirty"
+            />
+          </div>
+          <div v-if="isSpreadsheetFile" class="ps-field">
+            <label class="ps-field-label">工作表</label>
+            <NSelect
+              v-model:value="sheetName"
+              :options="sheetOptions"
+              :disabled="!sheetOptions.length || Boolean(commitResult) || committing"
+              clearable
+              placeholder="先预览以读取工作表"
+              @update:value="markOptionsDirty"
+            />
+          </div>
           <div v-if="bomProjectLoading" class="ps-field">
             <span class="ps-muted">正在加载项目 BOM…</span>
           </div>
@@ -872,9 +1093,12 @@ async function loadParameterTargets(): Promise<void> {
           </div>
           <div class="ps-field ps-span-2">
             <div class="ps-hint-box">
-              BOM 导入映射字段：internal_code、mpn、manufacturer、name、package、designators、quantity、unit；
-              必填 quantity，且至少映射一个标识字段（internal_code、mpn、name、designators）。
-              精确匹配成功的行会关联物料；候选/未匹配行仍会保留在 BOM 中，提交后请到 BOM 明细人工确认，预览不会自动确认候选。
+              BOM 导入支持 internal_code、mpn、manufacturer、name、package、designators、quantity、unit、dnp、fitted，
+              以及 raw_description、supplier、supplier_sku、note、source、line_no、enabled。必填 quantity，
+              且至少映射一个标识字段（internal_code、mpn、name、designators、supplier_sku）。
+              支持 Altium Designer / KiCad 常见列名、位号范围（如 R1-R3）及内置/自定义映射模板；DNP 列（Yes/No/true/false）或 Fitted 列会转换为 DNP 标记。
+              仅在唯一且物料关键身份一致时自动匹配，供应商料号需有已确认的供应商渠道；封装冲突、型号歧义或候选行不会自动确认。
+              追加/更新/替换策略会在预览中给出增量差异，重复文件或版本并发会在提交时被拒绝或提示。
             </div>
           </div>
         </template>
@@ -954,8 +1178,18 @@ async function loadParameterTargets(): Promise<void> {
         >
           按当前映射重新预览
         </NButton>
+        <NButton
+          v-if="preview.import_type === 'bom' && canImportBom"
+          :disabled="Boolean(commitResult) || committing"
+          @click="openTemplateSave"
+        >
+          另存为模板
+        </NButton>
         <span v-if="mappingDirty" class="ps-muted" style="color: var(--ps-warning)">
           映射已修改但尚未预览，预览结果与提交按钮将与旧映射不一致。
+        </span>
+        <span v-if="optionsDirty" class="ps-muted" style="color: var(--ps-warning)">
+          模板、策略、工作表或编码已修改，请重新生成预览后再提交。
         </span>
       </div>
 
@@ -970,6 +1204,20 @@ async function loadParameterTargets(): Promise<void> {
               <template v-if="preview.update_fields.length">
                 · 更新字段：{{ preview.update_fields.join('、') }}
               </template>
+              <template v-if="preview.import_type === 'bom'">
+                · 策略 {{ preview.bom_diff?.strategy ?? bomStrategy }}
+              </template>
+            </span>
+          </div>
+          <div v-if="preview.import_type === 'bom'" class="ps-row" style="margin-top: 6px">
+            <span v-if="preview.template_name" class="ps-hint-box">
+              模板：{{ preview.template_name }}
+            </span>
+            <span v-if="preview.selected_sheet" class="ps-hint-box">
+              工作表：{{ preview.selected_sheet }}
+            </span>
+            <span v-if="preview.available_sheets.length" class="ps-muted">
+              可选工作表：{{ preview.available_sheets.join('、') }}
             </span>
           </div>
         </div>
@@ -1017,6 +1265,75 @@ async function loadParameterTargets(): Promise<void> {
           <div class="ps-stat-value">{{ selectedRows.length }}</div>
         </div>
       </div>
+      <div v-if="preview.import_type === 'bom'" class="ps-grid-cards" style="margin-top: 14px">
+        <div class="ps-stat">
+          <div class="ps-stat-label">已匹配物料</div>
+          <div class="ps-stat-value">{{ preview.matched_rows }}</div>
+        </div>
+        <div class="ps-stat">
+          <div class="ps-stat-label">待人工匹配</div>
+          <div class="ps-stat-value" style="color: var(--ps-warning)">{{ preview.unmatched_rows }}</div>
+        </div>
+        <div class="ps-stat">
+          <div class="ps-stat-label">候选冲突</div>
+          <div class="ps-stat-value" style="color: var(--ps-warning)">{{ preview.conflict_rows }}</div>
+        </div>
+        <div class="ps-stat">
+          <div class="ps-stat-label">错误行</div>
+          <div class="ps-stat-value" style="color: var(--ps-danger)">{{ preview.error_rows }}</div>
+        </div>
+      </div>
+      <div v-if="preview.bom_diff" class="ps-card" style="margin-top: 14px">
+        <div class="ps-section-title">
+          <span>增量差异预览（{{ preview.bom_diff.strategy }}）</span>
+          <span class="ps-muted">提交时才写入，预览不修改 BOM</span>
+        </div>
+        <div class="ps-row">
+          <span class="ps-hint-box">新建 {{ preview.bom_diff.creates }}</span>
+          <span class="ps-hint-box">更新 {{ preview.bom_diff.updates }}</span>
+          <span class="ps-hint-box">删除 {{ preview.bom_diff.deletes }}</span>
+          <span class="ps-hint-box">保持不变 {{ preview.bom_diff.unchanged }}</span>
+          <span class="ps-hint-box">冲突 {{ preview.bom_diff.conflicts }}</span>
+          <span class="ps-hint-box">错误 {{ preview.bom_diff.errors }}</span>
+        </div>
+        <div v-if="preview.bom_diff.strategy === 'replace'" class="ps-hint-box" style="margin-top: 8px; color: var(--ps-warning)">
+          替换策略会在提交时删除目标草稿版本中当前的全部明细，再写入本次有效行。
+        </div>
+        <div v-if="preview.bom_diff.removed_items.length" style="margin-top: 10px">
+          <div class="ps-strong">将被移除的明细（{{ preview.bom_diff.removed_items.length }}）</div>
+          <div class="ps-table-wrap">
+            <table class="ps-table">
+              <thead>
+                <tr>
+                  <th>位号</th>
+                  <th>物料</th>
+                  <th class="ps-num">数量</th>
+                  <th>DNP / 停用</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="item in preview.bom_diff.removed_items" :key="item.item_id">
+                  <td>{{ item.designators || '—' }}</td>
+                  <td>{{ item.part_internal_code || item.part_id || '—' }}</td>
+                  <td class="ps-num">{{ formatQuantity(item.quantity, item.unit) }}</td>
+                  <td>{{ item.dnp ? 'DNP' : '正常' }} / {{ item.enabled ? '启用' : '停用' }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+        <div v-if="preview.bom_diff.unchanged_items.length" style="margin-top: 10px">
+          <div class="ps-strong">保持不变的明细（{{ preview.bom_diff.unchanged_items.length }}）</div>
+          <div class="ps-wrap ps-muted" style="max-height: 140px; overflow: auto">
+            <span v-for="item in preview.bom_diff.unchanged_items.slice(0, 100)" :key="item.item_id" class="ps-hint-box" style="margin: 2px">
+              {{ item.designators || '—' }} · {{ item.part_internal_code || '—' }} · {{ formatQuantity(item.quantity, item.unit) }}
+            </span>
+            <span v-if="preview.bom_diff.unchanged_items.length > 100" class="ps-muted">
+              另有 {{ preview.bom_diff.unchanged_items.length - 100 }} 行
+            </span>
+          </div>
+        </div>
+      </div>
 
       <div class="ps-section-title" style="margin-top: 16px">
         <span>逐行预览与选择</span>
@@ -1062,6 +1379,7 @@ async function loadParameterTargets(): Promise<void> {
                       {{ bomRowData(row)?.designators || '—' }}
                       <span class="ps-muted"> · 数量：</span>
                       {{ formatQuantity(bomRowData(row)?.quantity, bomRowData(row)?.unit) }}
+                      <span v-if="bomRowData(row)?.dnp" class="ps-muted"> · DNP</span>
                     </div>
                     <div v-if="bomRowData(row)?.part_id">
                       <span class="ps-muted">自动匹配物料：</span>
@@ -1075,13 +1393,24 @@ async function loadParameterTargets(): Promise<void> {
                         {{ bomRowData(row)?.part_id }}…
                       </RouterLink>
                     </div>
+                    <div v-if="bomRowData(row)?.existing_item_id" class="ps-muted">
+                      更新已有明细：
+                      <span class="ps-mono">{{ bomRowData(row)?.existing_item_id?.slice(0, 8) }}…</span>
+                      <template v-if="(bomRowData(row)?.changed_fields.length ?? 0) > 0">
+                        · 变更字段 {{ bomRowData(row)?.changed_fields.join('、') }}
+                      </template>
+                      <template v-else> · 字段未变化</template>
+                    </div>
                     <div
                       v-if="
                         bomRowData(row)?.raw_internal_code ||
                         bomRowData(row)?.raw_mpn ||
                         bomRowData(row)?.raw_manufacturer ||
                         bomRowData(row)?.raw_name ||
-                        bomRowData(row)?.raw_package
+                        bomRowData(row)?.raw_package ||
+                        bomRowData(row)?.raw_description ||
+                        bomRowData(row)?.raw_supplier ||
+                        bomRowData(row)?.raw_supplier_sku
                       "
                       class="ps-muted"
                     >
@@ -1101,6 +1430,20 @@ async function loadParameterTargets(): Promise<void> {
                       <span v-if="bomRowData(row)?.raw_package">
                         · 封装 {{ bomRowData(row)?.raw_package }}
                       </span>
+                      <span v-if="bomRowData(row)?.raw_description">
+                        · 描述 {{ bomRowData(row)?.raw_description }}
+                      </span>
+                      <span v-if="bomRowData(row)?.raw_supplier">
+                        · 供应商 {{ bomRowData(row)?.raw_supplier }}
+                      </span>
+                      <span v-if="bomRowData(row)?.raw_supplier_sku">
+                        · 供应商料号 {{ bomRowData(row)?.raw_supplier_sku }}
+                      </span>
+                    </div>
+                    <div v-if="bomRowData(row)?.dnp || bomRowData(row)?.enabled === false || bomRowData(row)?.note" class="ps-muted">
+                      <span v-if="bomRowData(row)?.dnp">DNP</span>
+                      <span v-if="bomRowData(row)?.enabled === false"> · 停用</span>
+                      <span v-if="bomRowData(row)?.note"> · 备注 {{ bomRowData(row)?.note }}</span>
                     </div>
                     <div
                       v-if="(bomRowData(row)?.candidates?.length ?? 0) > 0"
@@ -1175,14 +1518,14 @@ async function loadParameterTargets(): Promise<void> {
         <NButton
           type="primary"
           :loading="committing"
-          :disabled="Boolean(commitResult) || mappingDirty || selectedRows.length === 0"
+          :disabled="Boolean(commitResult) || mappingDirty || optionsDirty || selectedRows.length === 0"
           @click="commitSelected"
         >
           提交选中的 {{ selectedRows.length }} 行
         </NButton>
       </div>
-      <div v-if="mappingDirty && !commitResult" class="ps-muted" style="margin-top: 6px">
-        请先点击“按当前映射重新预览”，再提交。
+      <div v-if="(mappingDirty || optionsDirty) && !commitResult" class="ps-muted" style="margin-top: 6px">
+        请先重新预览后再提交。
       </div>
       <div v-if="commitError" style="margin-top: 12px">
         <ErrorAlert :error="commitError" title="提交导入失败" />
@@ -1194,6 +1537,9 @@ async function loadParameterTargets(): Promise<void> {
         <span>提交结果</span>
         <span class="ps-muted">
           已应用 {{ commitResult.applied_rows }} 行 · 失败 {{ commitResult.failed_rows }} 行
+          <template v-if="commitResult.deleted_rows">
+            · 删除 {{ commitResult.deleted_rows }} 行
+          </template>
         </span>
       </div>
       <NAlert
@@ -1357,6 +1703,30 @@ async function loadParameterTargets(): Promise<void> {
         <div>
           <div class="ps-section-title"><span>结果（result_json）</span></div>
           <pre class="ps-pre" style="max-height: 360px">{{ pretty(jobDetail.result_json) }}</pre>
+        </div>
+      </div>
+    </NModal>
+    <NModal
+      v-model:show="templateSaveOpen"
+      preset="card"
+      title="另存为 BOM 导入模板"
+      :style="{ width: 'min(520px, calc(100vw - 24px))' }"
+      :mask-closable="!savingTemplate"
+    >
+      <div class="ps-stack" style="gap: 12px">
+        <ErrorAlert :error="templateSaveError" title="保存模板失败" />
+        <div class="ps-field">
+          <label class="ps-field-label">模板名称（必填）</label>
+          <NInput v-model:value="templateSaveName" placeholder="例如 本团队 Altium 导出模板" />
+        </div>
+        <div class="ps-field">
+          <label class="ps-field-label">说明（可选）</label>
+          <NInput v-model:value="templateSaveDescription" />
+        </div>
+        <div class="ps-muted">将保存当前字段映射（源列 → 目标字段），供后续 BOM 导入复用。</div>
+        <div class="ps-actions" style="justify-content: flex-end">
+          <NButton :disabled="savingTemplate" @click="templateSaveOpen = false">取消</NButton>
+          <NButton type="primary" :loading="savingTemplate" @click="saveTemplate">保存</NButton>
         </div>
       </div>
     </NModal>

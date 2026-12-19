@@ -733,6 +733,29 @@ class AiService:
 
         return run_compare_summary(self, ctx, payload)
 
+    def bom_diff_summary(self, ctx: ServiceContext, payload):
+        self._require_confirmation(payload.confirm_send)
+        from app.modules.ai.bom import run_bom_diff_summary
+
+        return run_bom_diff_summary(self, ctx, payload)
+
+    def bom_shortage_summary(self, ctx: ServiceContext, payload):
+        self._require_confirmation(payload.confirm_send)
+        from app.modules.ai.bom import run_bom_shortage_summary
+
+        return run_bom_shortage_summary(self, ctx, payload)
+
+    def import_summary(self, ctx: ServiceContext, payload):
+        self._require_confirmation(payload.confirm_send)
+        from app.modules.ai.bom import run_import_summary
+
+        return run_import_summary(self, ctx, payload)
+
+    def bom_item_candidate_job(self, ctx: ServiceContext, payload):
+        from app.modules.ai.bom import create_bom_item_candidate_job
+
+        return create_bom_item_candidate_job(self, ctx, payload)
+
     # ------------------------------------------------------------------ async task creation
     def create_datasheet_job(
         self, ctx: ServiceContext, payload: AiDatasheetParseRequest

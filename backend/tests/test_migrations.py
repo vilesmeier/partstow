@@ -79,7 +79,7 @@ def verify_migrated_database(database_url: str) -> None:
             version = connection.execute(
                 text("SELECT version_num FROM alembic_version")
             ).scalar_one()
-            assert version == "d5f8a2c9e1b7"
+            assert version == "9e4c2a7b1f63"
     finally:
         engine.dispose()
 

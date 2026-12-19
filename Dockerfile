@@ -14,7 +14,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 LABEL org.opencontainers.image.title="PartStow" \
       org.opencontainers.image.description="Self-hosted electronics parts, inventory, BOM, and procurement manager" \
-      org.opencontainers.image.version="1.1.0"
+      org.opencontainers.image.version="1.2.0"
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends postgresql-client \

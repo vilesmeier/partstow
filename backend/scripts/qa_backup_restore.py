@@ -290,7 +290,26 @@ def seed_data(settings: Settings) -> dict[str, object]:
             json={"code": "MAIN", "name": "Drill BOM"},
         )
         bom_id = bom.json()["id"]
-        version = client.post(f"/api/v1/boms/{bom_id}/versions", json={"version": "A"})
+        bom_patch = client.patch(
+            f"/api/v1/boms/{bom_id}",
+            json={
+                "bom_type": "pcb",
+                "description": "Drill v1.2 BOM",
+                "design_revision": "REV-A",
+                "pcb_revision": "PCB-01",
+            },
+        )
+        if bom_patch.status_code != 200:
+            raise RuntimeError(bom_patch.text)
+        version = client.post(
+            f"/api/v1/boms/{bom_id}/versions",
+            json={
+                "version": "A",
+                "note": "drill v1.2 baseline",
+                "design_revision": "REV-A",
+                "doc_url": "https://example.com/drill-version",
+            },
+        )
         version_id = version.json()["id"]
         item = client.post(
             f"/api/v1/bom-versions/{version_id}/items",
@@ -299,10 +318,28 @@ def seed_data(settings: Settings) -> dict[str, object]:
                 "designators": "R1,R2",
                 "quantity": "2",
                 "unit": "pcs",
+                "raw_description": "Drill resistor",
+                "raw_supplier": "Drill Supplier",
+                "raw_supplier_sku": "DRILL-SKU",
+                "note": "drill item note",
+                "source": "qa-drill",
+                "line_no": 7,
             },
         )
         if item.status_code != 201:
             raise RuntimeError(item.text)
+        dnp_item = client.post(
+            f"/api/v1/bom-versions/{version_id}/items",
+            json={
+                "part_id": part_id,
+                "designators": "R3",
+                "quantity": "1",
+                "unit": "pcs",
+                "dnp": True,
+            },
+        )
+        if dnp_item.status_code != 201:
+            raise RuntimeError(dnp_item.text)
         release = client.post(f"/api/v1/bom-versions/{version_id}/release")
         if release.status_code != 200:
             raise RuntimeError(release.text)
@@ -468,7 +505,7 @@ def main() -> int:
     target_counts = count_tables(target_settings)
     checks: dict[str, bool] = {}
     checks["row_counts_match"] = source_counts == target_counts
-    checks["schema_revision_recorded"] = manifest.get("schema_revision") == "d5f8a2c9e1b7"
+    checks["schema_revision_recorded"] = manifest.get("schema_revision") == "9e4c2a7b1f63"
     checks["app_version_recorded"] = manifest.get("app_version") == __version__
 
     app = create_app(target_settings)
@@ -516,6 +553,36 @@ def main() -> int:
         checks["bom_release_restored"] = bom_detail.status_code == 200 and any(
             version["id"] == seeded["version_id"] and version["state"] == "released"
             for version in bom_detail.json().get("versions", [])
+        )
+        bom_version = client.get(f"/api/v1/bom-versions/{seeded['version_id']}")
+        bom_meta = client.get(f"/api/v1/boms/{seeded['bom_id']}")
+        bom_version_body = bom_version.json()
+        checks["bom_engineering_fields_restored"] = (
+            bom_version.status_code == 200
+            and bom_meta.status_code == 200
+            and bom_meta.json().get("bom_type") == "pcb"
+            and bom_meta.json().get("description") == "Drill v1.2 BOM"
+            and bom_meta.json().get("design_revision") == "REV-A"
+            and bom_version_body.get("note") == "drill v1.2 baseline"
+            and bom_version_body.get("design_revision") == "REV-A"
+            and bom_version_body.get("doc_url") == "https://example.com/drill-version"
+            and any(
+                item.get("designators") == "R1,R2"
+                and item.get("raw_description") == "Drill resistor"
+                and item.get("raw_supplier") == "Drill Supplier"
+                and item.get("raw_supplier_sku") == "DRILL-SKU"
+                and item.get("note") == "drill item note"
+                and item.get("source") == "qa-drill"
+                and item.get("line_no") == 7
+                and item.get("origin_item_id") == item.get("id")
+                for item in bom_version_body.get("items", [])
+            )
+            and any(
+                item.get("designators") == "R3"
+                and item.get("dnp") is True
+                and item.get("designator_list") == ["R3"]
+                for item in bom_version_body.get("items", [])
+            )
         )
         order = client.get(f"/api/v1/purchase-orders/{seeded['order_id']}")
         checks["purchase_order_restored"] = (

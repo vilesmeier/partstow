@@ -13,14 +13,30 @@ import type {
   AttachmentView,
   AuditLogView,
   AuthMe,
+  BomChildVersionRef,
+  BomCopyRequest,
   BomCreate,
+  BomItemBatchRequest,
+  BomItemBatchResult,
   BomItemCreate,
   BomItemUpdate,
   BomItemView,
+  BomPlanAnalysisView,
+  SubassemblyUpgradeView,
+  SubBomUsageView,
+  BomPlanConversionRequest,
+  BomPlanConversionResult,
+  BomPlanRequest,
+  BomTreeView,
   BomUpdate,
   BomVersionCreate,
   BomVersionDetail,
+  BomVersionDiffView,
+  BomVersionUpdate,
+  BomVersionValidationView,
   BomView,
+  ImportTemplateCreate,
+  ImportTemplateView,
   BulkEditCommitResult,
   BulkEditPreview,
   BulkEditRequest,
@@ -114,6 +130,7 @@ import type {
   UserCreate,
   UserUpdate,
   UserView,
+  WhereUsedView,
 } from './types'
 
 function q(params: Record<string, QueryValue>): Record<string, QueryValue> {
@@ -221,6 +238,33 @@ export const partsApi = {
     request<BulkEditPreview>('/parts/bulk-edit/preview', { method: 'POST', json: payload }),
   bulkCommit: (payload: BulkEditRequest) =>
     request<BulkEditCommitResult>('/parts/bulk-edit', { method: 'POST', json: payload }),
+  whereUsed: (
+    partId: string,
+    params: {
+      page?: number
+      page_size?: number
+      project_id?: string
+      bom_id?: string
+      state?: string
+      bom_type?: string
+      version_scope?: string
+      reference_scope?: string
+      include_subassemblies?: boolean
+    } = {},
+  ) =>
+    request<Page<WhereUsedView>>(`/parts/${partId}/where-used`, {
+      query: q({
+        page: params.page,
+        page_size: params.page_size,
+        project_id: params.project_id,
+        bom_id: params.bom_id,
+        state: params.state,
+        bom_type: params.bom_type,
+        version_scope: params.version_scope,
+        reference_scope: params.reference_scope,
+        include_subassemblies: params.include_subassemblies,
+      }),
+    }),
 }
 
 // ---------------------------------------------------------------- categories
@@ -461,6 +505,16 @@ export const importsApi = {
       }),
     }),
   get: (jobId: string) => request<ImportJobView>(`/imports/${jobId}`),
+  templates: (importType = 'bom') =>
+    request<ImportTemplateView[]>('/import-templates', {
+      query: q({ import_type: importType }),
+    }),
+  createTemplate: (payload: ImportTemplateCreate) =>
+    request<ImportTemplateView>('/import-templates', { method: 'POST', json: payload }),
+  removeTemplate: (templateId: string) =>
+    request<void>(`/import-templates/${encodeURIComponent(templateId)}`, {
+      method: 'DELETE',
+    }),
 }
 
 export function exportUrl(
@@ -469,6 +523,11 @@ export function exportUrl(
     | 'stock'
     | 'movements'
     | 'bom'
+    | 'bom-hierarchy'
+    | 'bom-exploded'
+    | 'bom-aggregate'
+    | 'bom-diff'
+    | 'where-used'
     | 'shortage'
     | 'purchase-requests'
     | 'purchase-orders',
@@ -513,15 +572,92 @@ export const projectsApi = {
 }
 
 export const bomsApi = {
+  list: (params: {
+    page?: number
+    page_size?: number
+    q?: string
+    project_id?: string
+    bom_type?: string
+    status?: string
+    sort?: string
+  } = {}) =>
+    request<Page<BomView>>('/boms', {
+      query: q({
+        page: params.page,
+        page_size: params.page_size,
+        q: params.q,
+        project_id: params.project_id,
+        bom_type: params.bom_type,
+        status: params.status,
+        sort: params.sort,
+      }),
+    }),
   get: (bomId: string) => request<BomView>(`/boms/${bomId}`),
   update: (bomId: string, payload: BomUpdate) =>
     request<BomView>(`/boms/${bomId}`, { method: 'PATCH', json: payload }),
+  archive: (bomId: string) => request<BomView>(`/boms/${bomId}/archive`, { method: 'POST' }),
+  unarchive: (bomId: string) => request<BomView>(`/boms/${bomId}/unarchive`, { method: 'POST' }),
+  copy: (bomId: string, payload: BomCopyRequest) =>
+    request<BomView>(`/boms/${bomId}/copy`, { method: 'POST', json: payload }),
   createVersion: (bomId: string, payload: BomVersionCreate) =>
     request<BomVersionDetail>(`/boms/${bomId}/versions`, { method: 'POST', json: payload }),
+  whereUsed: (
+    bomId: string,
+    params: {
+      page?: number
+      page_size?: number
+      version_id?: string
+      project_id?: string
+      state?: string
+      bom_type?: string
+      include_indirect?: boolean
+      outdated_only?: boolean
+    } = {},
+  ) =>
+    request<Page<SubBomUsageView>>(`/boms/${bomId}/where-used`, {
+      query: q({
+        page: params.page,
+        page_size: params.page_size,
+        version_id: params.version_id,
+        project_id: params.project_id,
+        state: params.state,
+        bom_type: params.bom_type,
+        include_indirect: params.include_indirect,
+        outdated_only: params.outdated_only,
+      }),
+    }),
 }
 
 export const bomVersionsApi = {
   get: (versionId: string) => request<BomVersionDetail>(`/bom-versions/${versionId}`),
+  update: (versionId: string, payload: BomVersionUpdate) =>
+    request<BomVersionDetail>(`/bom-versions/${versionId}`, {
+      method: 'PATCH',
+      json: payload,
+    }),
+  options: (params: { q?: string; limit?: number; exclude_version_id?: string } = {}) =>
+    request<BomChildVersionRef[]>('/bom-versions/options', {
+      query: q({
+        q: params.q,
+        limit: params.limit,
+        exclude_version_id: params.exclude_version_id,
+      }),
+    }),
+  diff: (versionId: string, otherVersionId: string, plannedQuantity = 1) =>
+    request<BomVersionDiffView>(`/bom-versions/${versionId}/diff`, {
+      query: q({
+        other_version_id: otherVersionId,
+        planned_quantity: plannedQuantity,
+      }),
+    }),
+  validation: (versionId: string) =>
+    request<BomVersionValidationView>(`/bom-versions/${versionId}/validation`),
+  tree: (versionId: string, plannedQuantity?: number) =>
+    request<BomTreeView>(`/bom-versions/${versionId}/tree`, {
+      query: q({ planned_quantity: plannedQuantity }),
+    }),
+  upgrades: (versionId: string) =>
+    request<SubassemblyUpgradeView[]>(`/bom-versions/${versionId}/subassembly-upgrades`),
   shortage: (versionId: string, plannedQuantity: number) =>
     request<ShortageView>(`/bom-versions/${versionId}/shortage`, {
       query: q({ planned_quantity: plannedQuantity }),
@@ -538,6 +674,11 @@ export const bomVersionsApi = {
     }),
   deleteItem: (versionId: string, itemId: string) =>
     request<void>(`/bom-versions/${versionId}/items/${itemId}`, { method: 'DELETE' }),
+  batchItems: (versionId: string, payload: BomItemBatchRequest) =>
+    request<BomItemBatchResult>(`/bom-versions/${versionId}/items/batch`, {
+      method: 'POST',
+      json: payload,
+    }),
   release: (versionId: string) =>
     request<BomVersionDetail>(`/bom-versions/${versionId}/release`, { method: 'POST' }),
   archive: (versionId: string) =>
@@ -599,6 +740,19 @@ export const purchaseRequestsApi = {
     }),
   mergePreview: (payload: PurchaseMergeRequest) =>
     request<PurchaseMergePreview>('/purchase-requests/merge-preview', {
+      method: 'POST',
+      json: payload,
+    }),
+  fromShortagePlan: (payload: BomPlanConversionRequest) =>
+    request<BomPlanConversionResult>('/purchase-requests/from-shortage-plan', {
+      method: 'POST',
+      json: payload,
+    }),
+}
+
+export const shortagePlansApi = {
+  analyze: (payload: BomPlanRequest) =>
+    request<BomPlanAnalysisView>('/shortage-plans/analyze', {
       method: 'POST',
       json: payload,
     }),
@@ -835,6 +989,40 @@ export const aiApi = {
     confirm_send: boolean
   }) =>
     request<import('./types').AiCompareSummaryResponse>('/ai/compare-summary', {
+      method: 'POST',
+      json: payload,
+    }),
+  bomDiffSummary: (payload: {
+    base_version_id: string
+    other_version_id: string
+    planned_quantity?: number
+    confirm_send: boolean
+  }) =>
+    request<import('./types').AiBomSummaryResponse>('/ai/bom-diff-summary', {
+      method: 'POST',
+      json: payload,
+    }),
+  bomShortageSummary: (payload: {
+    bom_version_id: string
+    planned_quantity?: number
+    confirm_send: boolean
+  }) =>
+    request<import('./types').AiBomSummaryResponse>('/ai/bom-shortage-summary', {
+      method: 'POST',
+      json: payload,
+    }),
+  importSummary: (payload: { import_job_id: string; confirm_send: boolean }) =>
+    request<import('./types').AiBomSummaryResponse>('/ai/import-summary', {
+      method: 'POST',
+      json: payload,
+    }),
+  bomItemCandidate: (payload: {
+    bom_item_id: string
+    category_id?: string | null
+    instructions?: string | null
+    confirm_send: boolean
+  }) =>
+    request<import('./types').AiJobView>('/ai/bom-item-candidates', {
       method: 'POST',
       json: payload,
     }),
