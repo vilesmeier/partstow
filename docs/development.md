@@ -1,6 +1,6 @@
 # PartStow — 开发指南
 
-> 状态：V1.2.0 BOM Engineering 开发树已实现（版本号 1.2.0，基于 tag `v1.1.0`），已提交并推送 `main`；未创建 tag、未发布 Docker 镜像/Release。本文命令已在本地环境中验证（除特别标注外）；Docker 构建因当前开发环境无法访问 Docker 守护进程而未实际执行；真实 Authelia 4.39.28 与目标 MCP 客户端兼容性未在本版本重跑；真实 DigiKey/AI Provider 凭据未提供，Provider/AI 仅完成适配器与契约测试。验证记录见 [V1.2.0 验收报告](acceptance-v1.2.0.md)；v1.1.0 历史见 [V1.1.0 验收报告](acceptance-v1.1.0.md)。
+> 状态：V1.2.0 BOM Engineering 开发树已实现（版本号 1.2.0，基于 tag `v1.1.0`），已提交并推送 `main` 并创建/推送 tag `v1.2.0`；未发布 Docker 镜像/Release。本文命令已在本地环境中验证（除特别标注外）；Docker 构建因当前开发环境无法访问 Docker 守护进程而未实际执行；真实 Authelia 4.39.28 与目标 MCP 客户端兼容性未在本版本重跑；真实 DigiKey/AI Provider 凭据未提供，Provider/AI 仅完成适配器与契约测试。验证记录见 [V1.2.0 验收报告](acceptance-v1.2.0.md)；v1.1.0 历史见 [V1.1.0 验收报告](acceptance-v1.1.0.md)。
 
 ## 1. 技术栈及版本
 
@@ -222,7 +222,7 @@ docker build -t partstow:1.2.0 .
 7. 单容器镜像构建、Compose 配置校验、容器启动/迁移/健康检查与 Trivy 镜像扫描；
 8. 通过 Playwright 运行 E2E（自建 SQLite 数据库与本地 E2E 账号，不使用真实密钥）。
 
-测试 CI 中不包含真实 IdP、生产数据库或密钥；发布 workflow 使用仓库 Secrets（如 `MIRROR_TOKEN`）和平台自动令牌，不在仓库中保存真实凭据。正式发布、tag 与镜像推送仍需维护者批准并完成发布门禁。
+测试 CI 中不包含真实 IdP、生产数据库或密钥；发布 workflow 使用仓库 Secrets（如 `MIRROR_TOKEN`）和平台自动令牌，不在仓库中保存真实凭据。正式镜像/Release 发布与镜像推送仍需维护者批准并完成发布门禁。
 
 `.github/workflows/` 中的 job 均以 `github.server_url == 'https://github.com'` 为条件，只在 GitHub 上执行；即使 Gitea Actions 扫描该目录，这些 job 也会跳过。Gitea 侧不运行测试 CI，只保留 `.gitea/workflows/mirror_push.yml` 镜像同步 workflow。
 

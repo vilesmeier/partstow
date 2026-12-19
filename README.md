@@ -6,7 +6,7 @@ A lightweight, self-hosted parts inventory, BOM, and procurement management syst
 
 PartStow 是面向电子硬件研发、电力电子、嵌入式系统及小型科研团队的轻量级、自托管物料管理系统。目标是把技术参数、物料库存、项目 BOM、缺料分析、采购和收货入库联系起来，而不引入完整 ERP 的复杂性。
 
-> **当前状态：V1.2.0 BOM Engineering 已实现（版本号 1.2.0，基于 tag `v1.1.0`）；已提交并推送 `main`；未创建 tag、未发布 Docker 镜像/Release。** 在 v1.1.0 基础上按 [V1.2.0 需求文件](docs/PartStow-v1.2.0-Requirements.md) 新增 BOM 工程属性与复制、明细编辑/批量/位号/DNP、多级 BOM/固定子版本/树、递归展开与限制、版本生命周期/复制/归档、版本差异/影响、EDA 模板与增量导入、物料与子 BOM Where-used、多根备料分析、采购来源协同、多形态导出，以及 AI 摘要、MCP 只读工具和 Webhook 协同。范围、验收和已知问题以 [V1.2.0 需求文件](docs/PartStow-v1.2.0-Requirements.md)、[V1.2.0 实现状态](docs/implementation-status-v1.2.0.md)、[V1.2.0 验收报告](docs/acceptance-v1.2.0.md) 为准；历史 v1.1.0 记录见 [V1.1.0 验收报告](docs/acceptance-v1.1.0.md)。
+> **当前状态：V1.2.0 BOM Engineering 已实现（版本号 1.2.0，基于 tag `v1.1.0`）；已提交并推送 `main` 并创建/推送 tag `v1.2.0`；未发布 Docker 镜像/Release。** 在 v1.1.0 基础上按 [V1.2.0 需求文件](docs/PartStow-v1.2.0-Requirements.md) 新增 BOM 工程属性与复制、明细编辑/批量/位号/DNP、多级 BOM/固定子版本/树、递归展开与限制、版本生命周期/复制/归档、版本差异/影响、EDA 模板与增量导入、物料与子 BOM Where-used、多根备料分析、采购来源协同、多形态导出，以及 AI 摘要、MCP 只读工具和 Webhook 协同。范围、验收和已知问题以 [V1.2.0 需求文件](docs/PartStow-v1.2.0-Requirements.md)、[V1.2.0 实现状态](docs/implementation-status-v1.2.0.md)、[V1.2.0 验收报告](docs/acceptance-v1.2.0.md) 为准；历史 v1.1.0 记录见 [V1.1.0 验收报告](docs/acceptance-v1.1.0.md)。
 
 ## V1.2.0 新增能力
 
@@ -164,7 +164,7 @@ docker compose -f compose.postgres.yaml build
 docker compose -f compose.postgres.yaml up -d
 ```
 
-当前没有已发布镜像；`compose.yaml` 中的 `image` 是本地 1.2.0 标签；v1.2.0 已提交并推送 `main`，但未创建 tag，镜像/Release 未发布。仓库已配置 GitHub Release→GHCR 发布 workflow（需先在 GitHub Release 页面创建 `v*` Release），以及 Gitea→GitHub 镜像和 GitHub Pages 文档 workflow；设置方法与尚未执行的验证项见 [开发指南](docs/development.md) 和 [部署方案](docs/deployment.md)。完整配置、反代、升级、备份恢复与未验证项见 [部署方案](docs/deployment.md)、[配置参考](docs/configuration.md) 和 [备份恢复](docs/backup.md)。
+当前没有已发布镜像；`compose.yaml` 中的 `image` 是本地 1.2.0 标签；v1.2.0 已提交并推送 `main` 并创建/推送 tag `v1.2.0`，但镜像/Release 未发布。仓库已配置 GitHub Release→GHCR 发布 workflow（需先在 GitHub Release 页面创建 `v*` Release），以及 Gitea→GitHub 镜像和 GitHub Pages 文档 workflow；设置方法与尚未执行的验证项见 [开发指南](docs/development.md) 和 [部署方案](docs/deployment.md)。完整配置、反代、升级、备份恢复与未验证项见 [部署方案](docs/deployment.md)、[配置参考](docs/configuration.md) 和 [备份恢复](docs/backup.md)。
 
 ## 文档索引
 

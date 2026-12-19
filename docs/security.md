@@ -1,6 +1,6 @@
 # PartStow — 认证、权限与安全
 
-> 状态：V1.2.0 BOM Engineering 开发树沿用并扩展以下控制，已通过自动化测试；尚未进行独立安全审计或渗透测试。真实 Authelia 4.39.28 历史验证仅见于 V0.1.0 记录，本版本未重跑；Docker/OpenResty/1Panel 生产拓扑、真实供应商/AI Provider 和镜像漏洞扫描仍未在本环境完成。v1.2.0 已提交并推送 `main`；未创建 tag、未发布镜像/Release。
+> 状态：V1.2.0 BOM Engineering 开发树沿用并扩展以下控制，已通过自动化测试；尚未进行独立安全审计或渗透测试。真实 Authelia 4.39.28 历史验证仅见于 V0.1.0 记录，本版本未重跑；Docker/OpenResty/1Panel 生产拓扑、真实供应商/AI Provider 和镜像漏洞扫描仍未在本环境完成。v1.2.0 已提交并推送 `main` 并创建/推送 tag `v1.2.0`；未发布镜像/Release。
 
 ## 1. 已实现的认证与会话控制
 

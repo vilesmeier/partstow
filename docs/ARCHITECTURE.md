@@ -422,4 +422,4 @@ partstow/
 - 前端新增 BOM 列表、备料分析页与树/父级/校验/升级/复制/差异/导入模板/采购来源界面；类型检查、Vitest 和生产构建纳入 QA-05。
 - 开发环境 Docker 守护进程不可访问：Compose 配置通过 `docker compose config -q`，镜像构建/容器启动/数据卷升级需在目标环境补验并记录。
 - MCP 复用现有用户/RBAC/API Token/Scope/审计，但不能宣称为完整标准 OAuth；Webhook 签名密钥加密存储、只在创建/轮换响应显示一次；投递使用事务型 Outbox 且不得放在库存/收货事务中。
-- 数据库变更（v1.2.0 head `9e4c2a7b1f63`；v1.1.0 head `d5f8a2c9e1b7`）必须附带 SQLite/PostgreSQL 升级测试；不得破坏 v1.1.0/v1.0.0 数据和附件/权限。当前 v1.2.0 已提交并推送 `main`；未创建 tag、未发布镜像/Release。
+- 数据库变更（v1.2.0 head `9e4c2a7b1f63`；v1.1.0 head `d5f8a2c9e1b7`）必须附带 SQLite/PostgreSQL 升级测试；不得破坏 v1.1.0/v1.0.0 数据和附件/权限。当前 v1.2.0 已提交并推送 `main` 并创建/推送 tag `v1.2.0`；未发布镜像/Release。

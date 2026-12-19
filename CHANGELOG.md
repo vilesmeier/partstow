@@ -4,9 +4,9 @@
 
 ## [Unreleased]
 
-（V1.2.0 已实现，版本号 1.2.0；**已提交并推送 `main`；未创建 tag、未发布 Docker 镜像或 Release**；变更见下方 `[1.2.0]` 条目。V1.1.0 已创建并推送 tag；未发布镜像/Release。）
+（V1.2.0 已实现，版本号 1.2.0；**已提交并推送 `main` 并创建/推送 tag `v1.2.0`；未发布 Docker 镜像或 Release**；变更见下方 `[1.2.0]` 条目。V1.1.0 已创建并推送 tag；未发布镜像/Release。）
 
-## [1.2.0] - 2026-12-19（已提交并推送 `main`；未创建 tag、未发布镜像/Release）
+## [1.2.0] - 2026-12-19（已提交并推送 `main`，已创建并推送 tag `v1.2.0`；未发布镜像/Release）
 
 > 完成 v1.2.0 BOM Engineering 开发树实现与验证。需求以维护者提供的 [V1.2.0 需求文件](docs/PartStow-v1.2.0-Requirements.md) 为准，按 BOM-01～BOM-14、UI-10、QA-05 实施，未扩展范围。Docker 镜像构建/容器启动因当前开发环境无法访问 Docker 守护进程未执行。证据见 [V1.2.0 实现状态](docs/implementation-status-v1.2.0.md) 与 [V1.2.0 验收报告](docs/acceptance-v1.2.0.md)。
 

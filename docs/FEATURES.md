@@ -153,7 +153,7 @@ flowchart LR
 | V0.2.0 | PRJ、PUR、项目领用、替代物料、附件预览、业务导出和 QA-02。可完成项目到采购入库闭环 |
 | V1.0.0 | API-01~04、UI-08、SYS-10、QA-03。开发树已实现，发布门禁见验收报告与 ROADMAP |
 | V1.1.0 | MCP-01~04、WH-01~03、AI-01~07、UI-09、QA-04；已按授权提交、推送并创建/推送 tag `v1.1.0`；未发布镜像/Release |
-| V1.2.0 | BOM-01~BOM-14、UI-10、QA-05；已提交并推送 `main`；SQLite/PostgreSQL 测试与前端构建通过；未创建 tag、未发布镜像/Release |
+| V1.2.0 | BOM-01~BOM-14、UI-10、QA-05；已提交并推送 `main` 并创建/推送 tag `v1.2.0`；SQLite/PostgreSQL 测试与前端构建通过；未发布镜像/Release |
 | V1.x | EXT-02~06 逐项确认后开发 |
 
 ## 4. 建议 GitHub / Gitea Issue 标签
@@ -292,7 +292,7 @@ Issue 应包含目标、范围、API/模型变化、验收标准、异常用例�
 | UI-09 | 前端类型检查、57 个 Vitest 测试与生产构建通过；系统 AI/MCP/Webhook、物料 AI 候选、Datasheet 审核、AI 搜索、器件比较页面已实现；新增页面的浏览器 E2E 未在本环境完整执行 |
 | QA-04 | 部分验证：SQLite/PostgreSQL 后端测试、迁移、官方 MCP 客户端、前端构建/测试、静态检查完成；真实 AI Provider、Docker、真实 Authelia/MCP 客户端、独立安全审计与真实 AI 质量验收待外部条件 |
 
-## 8. V1.2.0 验收状态（2026-12-19，已提交并推送 `main`，未创建 tag、未发布镜像/Release）
+## 8. V1.2.0 验收状态（2026-12-19，已提交并推送 `main` 并创建/推送 tag `v1.2.0`，未发布镜像/Release）
 
 > 证据见 [V1.2.0 实现状态](implementation-status-v1.2.0.md)、[V1.2.0 验收报告](acceptance-v1.2.0.md) 与维护者提供的 [需求文件](PartStow-v1.2.0-Requirements.md)。本实现按 BOM-01～BOM-14、UI-10、QA-05 实施，未扩展范围。
 

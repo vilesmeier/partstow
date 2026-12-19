@@ -1,6 +1,6 @@
 # PartStow — REST API
 
-> 状态：V1.2.0 BOM Engineering 开发树已实现（版本号 1.2.0，基于 v1.1.0；BOM-01～BOM-14、UI-10、QA-05），已提交并推送 `main`，未创建 tag、未发布镜像/Release；运行时 OpenAPI 位于 `GET /api/openapi.json`，Swagger UI 位于 `GET /api/docs`。本文记录当前开发树已交付资源；真实供应商/AI Provider 凭据、Docker 实机、真实 Authelia/MCP 客户端与独立安全审计待目标环境确认。库存预留、通知、多语言等 P3 接口不在本版本中。
+> 状态：V1.2.0 BOM Engineering 开发树已实现（版本号 1.2.0，基于 v1.1.0；BOM-01～BOM-14、UI-10、QA-05），已提交并推送 `main` 并创建/推送 tag `v1.2.0`，未发布镜像/Release；运行时 OpenAPI 位于 `GET /api/openapi.json`，Swagger UI 位于 `GET /api/docs`。本文记录当前开发树已交付资源；真实供应商/AI Provider 凭据、Docker 实机、真实 Authelia/MCP 客户端与独立安全审计待目标环境确认。库存预留、通知、多语言等 P3 接口不在本版本中。
 
 ## 1. 通用约定
 
