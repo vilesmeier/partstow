@@ -3,7 +3,7 @@
 | 属性 | 内容 |
 |---|---|
 | 版本 | `1.2.0` |
-| 功能提交 | 本次 v1.2.0 发布提交（`main`） |
+| 功能提交 | `02e64d9`（`feat(release): implement PartStow v1.2.0 BOM engineering`） |
 | 基线 | tag `v1.1.0` |
 | 数据库迁移 | `d5f8a2c9e1b7` → `9e4c2a7b1f63` |
 | 日期 | 2026-12-19 |
